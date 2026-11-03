@@ -1,0 +1,7 @@
+
+{
+  "watch": ["src"],
+  "ext": "ts,json",
+  "ignore": ["dist", "node_modules"],
+  "exec": "node --import tsx ./src/app.ts"
+}
