@@ -1,0 +1,157 @@
+
+import type {
+  Request,
+  Response,
+  NextFunction,
+} from 'express';
+
+import {
+  createProduct,
+  updateProduct,
+  deactivateProduct,
+  ProductServiceError,
+  activateProduct,
+} from '../services/product.service';
+
+import type {
+  CreateProductInput,
+  UpdateProductInput,
+} from '../validators/product.validator';
+
+// Create product
+export async function createProductController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        message: 'Authentication required',
+      });
+      return;
+    }
+
+    const data = req.body as CreateProductInput;
+
+    const product = await createProduct(data, req.user.id);
+
+    res.status(201).json({
+      message: 'Product created successfully',
+      product,
+    });
+  } catch (error: unknown) {
+    if (error instanceof ProductServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+// Update product
+export async function updateProductController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const productId = req.params.productId;
+
+    if (typeof productId !== 'string') {
+      res.status(400).json({
+        message: 'Invalid product ID',
+      });
+      return;
+    }
+
+    const data = req.body as UpdateProductInput;
+
+    const product = await updateProduct(productId, data);
+
+    res.status(200).json({
+      message: 'Product updated successfully',
+      product,
+    });
+  } catch (error: unknown) {
+    if (error instanceof ProductServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+// Deactivate product
+export async function deactivateProductController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const productId = req.params.productId;
+
+    if (typeof productId !== 'string') {
+      res.status(400).json({
+        message: 'Invalid product ID',
+      });
+      return;
+    }
+
+    const product = await deactivateProduct(productId);
+
+    res.status(200).json({
+      message: 'Product deactivated successfully',
+      product,
+    });
+  } catch (error: unknown) {
+    if (error instanceof ProductServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+// Activate product
+export async function activateProductController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const productId = req.params.productId;
+
+    if (typeof productId !== 'string') {
+      res.status(400).json({
+        message: 'Invalid product ID',
+      });
+      return;
+    }
+
+    const product = await activateProduct(productId);
+
+    res.status(200).json({
+      message: 'Product activated successfully',
+      product,
+    });
+  } catch (error: unknown) {
+    if (error instanceof ProductServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}

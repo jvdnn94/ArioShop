@@ -1,5 +1,5 @@
 
-import jwt, { type JwtPayload } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 
 export interface AccessTokenPayload {
   userId: string;
@@ -47,7 +47,7 @@ export function generateAccessToken(userId: string): string {
     secret,
     {
       algorithm: 'HS256',
-      expiresIn: '15m',
+      expiresIn: '24h',
     }
   );
 }

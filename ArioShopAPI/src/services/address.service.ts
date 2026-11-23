@@ -155,6 +155,7 @@ export async function deleteUserAddress(
     await tx.address.delete({
       where: {
         id: addressId,
+        userId
       },
     });
 
@@ -162,6 +163,7 @@ export async function deleteUserAddress(
       const nextAddress = await tx.address.findFirst({
         where: {
           userId,
+
         },
         orderBy: {
           createdAt: 'asc',
@@ -183,4 +185,3 @@ export async function deleteUserAddress(
     return address;
   });
 }
-

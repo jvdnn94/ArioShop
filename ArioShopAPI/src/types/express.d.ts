@@ -6,6 +6,10 @@ declare global {
         id: string;
       };
     }
+
+    interface Locals {
+      validatedQuery?: unknown;
+    }
   }
 }
 

@@ -9,8 +9,15 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import morgan from 'morgan';
+
 import userRoutes from './routes/user.routes';
 import authRoutes from './routes/auth.routes';
+import categoryRoutes from './routes/category.routes';
+import productRoutes from './routes/product.routes';
+import commentRoutes from './routes/comment.routes';
+import ratingRoutes from './routes/rating.routes';
+import Cartroutes from './routes/cart.routes';
+import couponRoutes from "./routes/coupon.routes";
 
 const app = express();
 
@@ -25,6 +32,7 @@ app.use(express.json());
 
 // Log incoming HTTP requests
 app.use(morgan('dev'));
+
 app.use((req, _res, next) => {
   console.log(`[DEBUG] ${req.method} ${req.originalUrl}`);
   next();
@@ -43,7 +51,12 @@ app.use(limiter);
 // API routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
-
+app.use('/api/categories', categoryRoutes);
+app.use('/api/products', productRoutes);
+app.use('/api/products', commentRoutes);
+app.use('/api/products', ratingRoutes);
+app.use('/api/cart', Cartroutes);
+app.use("/api/admin/coupons", couponRoutes);
 
 // Handle unknown routes
 app.use((_req: Request, res: Response): void => {
@@ -57,11 +70,12 @@ app.use((
   error: unknown,
   _req: Request,
   res: Response,
-  _next: NextFunction
+  next: NextFunction,
 ): void => {
   console.error(error);
 
   if (res.headersSent) {
+    next(error);
     return;
   }
 

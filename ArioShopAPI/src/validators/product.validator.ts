@@ -1,0 +1,74 @@
+import { z } from "zod";
+
+// Create product
+export const createProductSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Product name must be at least 2 characters")
+    .max(150, "Product name must not exceed 150 characters"),
+
+  slug: z
+    .string()
+    .trim()
+    .min(2, "Slug must be at least 2 characters")
+    .max(180, "Slug must not exceed 180 characters")
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      "Slug must contain only lowercase letters, numbers and hyphens",
+    ),
+
+  description: z
+    .string()
+    .trim()
+    .min(10, "Description must be at least 10 characters"),
+
+  price: z
+    .string()
+    .regex(
+      /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/,
+      "Price must be a valid amount with up to 2 decimal places",
+    )
+    .refine((value) => Number(value) > 0, "Price must be greater than zero"),
+
+  discountPercent: z
+    .string()
+    .regex(
+      /^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/,
+      "Discount must be a valid percentage with up to 2 decimal places",
+    )
+    .refine((value) => Number(value) <= 100, "Discount cannot exceed 100")
+    .default("0.00"),
+
+  brand: z
+    .string()
+    .trim()
+    .min(1, "Brand is required")
+    .max(100, "Brand must not exceed 100 characters"),
+
+  stockQuantity: z
+    .number()
+    .int("Stock quantity must be an integer")
+    .min(0, "Stock quantity cannot be negative"),
+
+  categoryId: z.string().min(1, "Category is required"),
+
+  isActive: z.boolean().default(true),
+});
+
+export type CreateProductInput = z.infer<typeof createProductSchema>;
+
+// Update product
+export const updateProductSchema = createProductSchema
+  .omit({
+    stockQuantity: true,
+  })
+  .partial()
+  .refine(
+    (data) => Object.keys(data).length > 0,
+    'At least one field must be provided',
+  );
+
+export type UpdateProductInput = z.infer<
+  typeof updateProductSchema
+>;

@@ -2,12 +2,13 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { verifyAccessToken } from '../utils/jwt';
+import { prisma } from '../lib/prisma';
 
-export function authenticate(
+export async function authenticate(
   req: Request,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   const authHeader = req.headers.authorization;
 
   if (!authHeader?.startsWith('Bearer ')) {
@@ -29,8 +30,32 @@ export function authenticate(
   try {
     const payload = verifyAccessToken(token);
 
+    const user = await prisma.user.findUnique({
+      where: {
+        id: payload.userId,
+      },
+      select: {
+        id: true,
+        isActive: true,
+      },
+    });
+
+    if (!user) {
+      res.status(401).json({
+        message: 'User not found',
+      });
+      return;
+    }
+
+    if (!user.isActive) {
+      res.status(403).json({
+        message: 'Your account is inactive',
+      });
+      return;
+    }
+
     req.user = {
-      id: payload.userId,
+      id: user.id,
     };
 
     next();
