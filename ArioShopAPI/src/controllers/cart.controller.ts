@@ -6,8 +6,7 @@ import {
   updateCartItem,
   removeCartItem,
   CartServiceError,
-  applyCartCoupon,
-  removeCartCoupon,
+
   moveCartItemToSaved,
   moveSavedItemToCart,
   removeSavedItem,
@@ -168,35 +167,7 @@ export async function removeCartItemController(
   }
 }
 
-export async function applyCoupon(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) {
-  try {
-    const { code } = res.locals.validatedBody;
 
-    const result = await applyCartCoupon(res.locals.user.id, code);
-
-    res.status(200).json(result);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function removeCoupon(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) {
-  try {
-    const result = await removeCartCoupon(res.locals.user.id);
-
-    res.status(200).json(result);
-  } catch (error) {
-    next(error);
-  }
-}
 
 export async function saveCartItem(
   req: Request,

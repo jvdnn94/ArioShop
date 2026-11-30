@@ -83,13 +83,7 @@ export async function updateAddress(
       ? req.params.id[0]
       : req.params.id;
 
-    if (!addressId) {
-      res.status(400).json({
-        message: "Address ID is required",
-      });
-      return;
-    }
-
+  
     if (!addressId) {
       res.status(400).json({
         message: "Address ID is required",
@@ -142,13 +136,7 @@ export async function deleteAddress(
       return;
     }
 
-    if (!addressId) {
-      res.status(400).json({
-        message: "Address ID is required",
-      });
-      return;
-    }
-
+   
     const address = await deleteUserAddress(userId, addressId);
 
     if (!address) {

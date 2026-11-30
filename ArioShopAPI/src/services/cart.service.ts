@@ -22,24 +22,11 @@ function calculateSellingPrice(
     .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 }
 
-function calculateCouponDiscount(
-  subtotal: Prisma.Decimal,
-  discountPercent: Prisma.Decimal,
-  maxDiscountAmount: Prisma.Decimal | null,
-): Prisma.Decimal {
-  let discount = subtotal
-    .mul(discountPercent)
-    .div(100)
-    .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
-  if (maxDiscountAmount !== null) {
-    discount = Prisma.Decimal.min(discount, maxDiscountAmount);
-  }
 
-  return discount;
-}
 
 // Add product to cart
+
 export async function addCartItem(
   userId: string,
   productId: string,
@@ -148,7 +135,7 @@ export async function getCart(userId: string) {
   const cart = await prisma.cart.findFirst({
     where: { userId, status: "ACTIVE" },
     include: {
-      coupon: true,
+     
       items: {
         include: {
           product: {
@@ -180,9 +167,8 @@ export async function getCart(userId: string) {
       id: null,
       items: [],
       subtotal: zero,
-      coupon: null,
-      couponDiscount: zero,
-      totalAmount: zero,
+    
+      
     };
   }
 
@@ -239,92 +225,10 @@ export async function getCart(userId: string) {
     (total, item) => total.plus(item.lineTotal),
     zero,
   );
-
-  let couponDiscount = zero;
-
-  let coupon: {
-    id: string;
-    code: string;
-    discountPercent: Prisma.Decimal;
-    isValid: boolean;
-    invalidReason: string | null;
-  } | null = null;
-
-  if (cart.coupon) {
-    const currentCoupon = cart.coupon;
-    const now = new Date();
-
-    let invalidReason: string | null = null;
-
-    if (!currentCoupon.isActive) {
-      invalidReason = "COUPON_INACTIVE";
-    } else if (currentCoupon.startsAt > now) {
-      invalidReason = "COUPON_NOT_STARTED";
-    } else if (currentCoupon.expiresAt <= now) {
-      invalidReason = "COUPON_EXPIRED";
-    } else if (subtotal.lessThan(currentCoupon.minOrderAmount)) {
-      invalidReason = "MIN_ORDER_AMOUNT_NOT_MET";
-    }
-
-    // بررسی ظرفیت و سابقه استفاده مشتری
-    if (!invalidReason) {
-      const [reservedCount, userUsageCount] = await Promise.all([
-        prisma.couponUsage.count({
-          where: {
-            couponId: currentCoupon.id,
-            status: "RESERVED",
-          },
-        }),
-
-        prisma.couponUsage.count({
-          where: {
-            couponId: currentCoupon.id,
-            userId,
-            status: {
-              in: ["RESERVED", "REDEEMED"],
-            },
-          },
-        }),
-      ]);
-
-      if (
-        currentCoupon.usageLimit !== null &&
-        currentCoupon.usedCount + reservedCount >= currentCoupon.usageLimit
-      ) {
-        invalidReason = "COUPON_USAGE_LIMIT_REACHED";
-      } else if (userUsageCount > 0) {
-        invalidReason = "COUPON_ALREADY_USED";
-      }
-    }
-
-    const isValid = invalidReason === null;
-
-    if (isValid) {
-      couponDiscount = calculateCouponDiscount(
-        subtotal,
-        currentCoupon.discountPercent,
-        currentCoupon.maxDiscountAmount,
-      );
-    }
-
-    coupon = {
-      id: currentCoupon.id,
-      code: currentCoupon.code,
-      discountPercent: currentCoupon.discountPercent,
-      isValid,
-      invalidReason,
-    };
-  }
-
-  const totalAmount = subtotal.minus(couponDiscount);
-
   return {
     id: cart.id,
     items,
     subtotal,
-    coupon,
-    couponDiscount,
-    totalAmount,
   };
 }
 
@@ -383,6 +287,8 @@ export async function updateCartItem(
   });
 }
 
+
+
 // Remove product from cart
 export async function removeCartItem(userId: string, itemId: string) {
   const item = await prisma.cartItem.findFirst({
@@ -409,165 +315,7 @@ export async function removeCartItem(userId: string, itemId: string) {
   });
 }
 
-export async function applyCartCoupon(userId: string, code: string) {
-  // 1. Find active cart
-  const cart = await prisma.cart.findFirst({
-    where: {
-      userId,
-      status: "ACTIVE",
-    },
-    select: {
-      id: true,
-      couponId: true,
-    },
-  });
 
-  if (!cart) {
-    throw new CartServiceError("Cart not found", 404);
-  }
-
-  // 2. Prevent applying another coupon
-  if (cart.couponId) {
-    throw new CartServiceError(
-      "A coupon is already applied. Remove it first.",
-      400,
-    );
-  }
-
-  // 3. Find coupon
-  const coupon = await prisma.coupon.findUnique({
-    where: { code },
-  });
-
-  if (!coupon) {
-    throw new CartServiceError("Invalid coupon code", 400);
-  }
-
-  const now = new Date();
-
-  // 4. Validate coupon status and validity period
-  if (!coupon.isActive) {
-    throw new CartServiceError("Coupon is inactive", 400);
-  }
-
-  if (coupon.startsAt > now) {
-    throw new CartServiceError("Coupon is not started yet", 400);
-  }
-
-  if (coupon.expiresAt <= now) {
-    throw new CartServiceError("Coupon has expired", 400);
-  }
-
-  // 5. Get current cart subtotal
-  const currentCart = await getCart(userId);
-
-  if (currentCart.subtotal.lessThanOrEqualTo(0)) {
-    throw new CartServiceError("Cart has no available products", 400);
-  }
-
-  // 6. Validate minimum order amount
-  if (currentCart.subtotal.lessThan(coupon.minOrderAmount)) {
-    throw new CartServiceError(
-      "Minimum order amount for this coupon is not met",
-      400,
-    );
-  }
-
-  // 7. Check coupon usage capacity and user usage
-  const [reservedCount, userUsageCount] = await Promise.all([
-    prisma.couponUsage.count({
-      where: {
-        couponId: coupon.id,
-        status: "RESERVED",
-      },
-    }),
-
-    prisma.couponUsage.count({
-      where: {
-        couponId: coupon.id,
-        userId,
-        status: {
-          in: ["RESERVED", "REDEEMED"],
-        },
-      },
-    }),
-  ]);
-
-  if (
-    coupon.usageLimit !== null &&
-    coupon.usedCount + reservedCount >= coupon.usageLimit
-  ) {
-    throw new CartServiceError("Coupon usage limit reached", 400);
-  }
-
-  if (userUsageCount > 0) {
-    throw new CartServiceError("You have already used this coupon", 400);
-  }
-
-  // 8. Attach coupon to cart
-  const result = await prisma.cart.updateMany({
-    where: {
-      id: cart.id,
-      userId,
-      status: "ACTIVE",
-      couponId: null,
-    },
-    data: {
-      couponId: coupon.id,
-    },
-  });
-
-  if (result.count === 0) {
-    throw new CartServiceError(
-      "A coupon is already applied or cart is unavailable",
-      400,
-    );
-  }
-
-  return {
-    message: "Coupon applied successfully",
-    couponCode: coupon.code,
-  };
-}
-
-export async function removeCartCoupon(userId: string) {
-  const cart = await prisma.cart.findFirst({
-    where: {
-      userId,
-      status: "ACTIVE",
-    },
-    select: {
-      id: true,
-      couponId: true,
-    },
-  });
-
-  if (!cart) {
-    throw new CartServiceError("Cart not found", 404);
-  }
-
-  if (!cart.couponId) {
-    return {
-      message: "No coupon is applied to the cart",
-    };
-  }
-
-  await prisma.cart.updateMany({
-    where: {
-      id: cart.id,
-      userId,
-      status: "ACTIVE",
-      couponId: cart.couponId,
-    },
-    data: {
-      couponId: null,
-    },
-  });
-
-  return {
-    message: "Coupon removed successfully",
-  };
-}
 
 async function getOrCreateSavedCart(userId: string) {
   const existingCart = await prisma.cart.findFirst({
@@ -869,3 +617,5 @@ export async function getSavedCart(userId: string) {
 
   return savedCart;
 }
+
+

@@ -18,6 +18,7 @@ import commentRoutes from './routes/comment.routes';
 import ratingRoutes from './routes/rating.routes';
 import Cartroutes from './routes/cart.routes';
 import couponRoutes from "./routes/coupon.routes";
+import checkoutRouter from "./routes/checkout.routes";
 
 const app = express();
 
@@ -57,6 +58,7 @@ app.use('/api/products', commentRoutes);
 app.use('/api/products', ratingRoutes);
 app.use('/api/cart', Cartroutes);
 app.use("/api/admin/coupons", couponRoutes);
+app.use("/api/checkout", checkoutRouter);
 
 // Handle unknown routes
 app.use((_req: Request, res: Response): void => {

@@ -60,6 +60,8 @@ enum PaymentProvider {
   MOCK
   ZARINPAL
   IDPAY
+  STRIPE
+  PASARGAD
   OTHER
 }
 
@@ -334,6 +336,7 @@ model Order {
   shippedAt        DateTime?
   deliveredAt      DateTime?
   paymentExpiresAt DateTime?
+  paidAt DateTime?
 
   // Shipping information
   shippingCarrier String?
