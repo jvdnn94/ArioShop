@@ -46,25 +46,10 @@ export async function ensureCategoryIsVisible(
 export async function getCategoryDescendantIds(
   categoryId: string,
 ): Promise<string[]> {
-  const category = await prisma.category.findUnique({
-    where: {
-      id: categoryId,
-    },
-    select: {
-      id: true,
-      isActive: true,
-    },
-  });
+  await ensureCategoryIsVisible(categoryId);
 
-  if (!category || !category.isActive) {
-    throw new CategoryVisibilityError(
-      "Category is not available",
-      404,
-    );
-  }
-
-  const categoryIds: string[] = [category.id];
-  let currentLevelIds: string[] = [category.id];
+  const categoryIds: string[] = [categoryId];
+  let currentLevelIds: string[] = [categoryId];
 
   while (currentLevelIds.length > 0) {
     const children = await prisma.category.findMany({

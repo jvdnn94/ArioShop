@@ -246,7 +246,28 @@ export async function getProducts(query: GetProductsQuery) {
 
   const skip = (page - 1) * limit;
 
-  const conditions: Prisma.Sql[] = [Prisma.sql`p."isActive" = true`];
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`p."isActive" = true`,
+    Prisma.sql`
+    p."categoryId" IN (
+      WITH RECURSIVE "VisibleCategory" ("id") AS (
+        SELECT c."id"
+        FROM "Category" c
+        WHERE c."parentId" IS NULL
+          AND c."isActive" = true
+
+        UNION ALL
+
+        SELECT child."id"
+        FROM "Category" child
+        INNER JOIN "VisibleCategory" parent
+          ON child."parentId" = parent."id"
+        WHERE child."isActive" = true
+      )
+      SELECT "id" FROM "VisibleCategory"
+    )
+  `,
+  ];
 
   if (search) {
     conditions.push(
@@ -260,11 +281,19 @@ export async function getProducts(query: GetProductsQuery) {
   }
 
   if (categoryId) {
-    const categoryIds = await getCategoryDescendantIds(categoryId);
+    try {
+      const categoryIds = await getCategoryDescendantIds(categoryId);
 
-    conditions.push(
-      Prisma.sql`p."categoryId" IN (${Prisma.join(categoryIds)})`,
-    );
+      conditions.push(
+        Prisma.sql`p."categoryId" IN (${Prisma.join(categoryIds)})`,
+      );
+    } catch (error) {
+      if (error instanceof CategoryVisibilityError) {
+        throw new ProductServiceError("Category not found", 404);
+      }
+
+      throw error;
+    }
   }
 
   if (minPrice !== undefined) {
@@ -465,6 +494,16 @@ export async function getProductBySlug(slug: string) {
 
   if (!product) {
     throw new ProductServiceError("Product not found", 404);
+  }
+
+  try {
+    await ensureCategoryIsVisible(product.category.id);
+  } catch (error) {
+    if (error instanceof CategoryVisibilityError) {
+      throw new ProductServiceError("Product not found", 404);
+    }
+
+    throw error;
   }
 
   const ratingSummary = await prisma.rating.aggregate({
