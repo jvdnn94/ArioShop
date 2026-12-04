@@ -41,3 +41,47 @@ export async function ensureCategoryIsVisible(
     currentCategoryId = category.parentId;
   }
 }
+
+
+export async function getCategoryDescendantIds(
+  categoryId: string,
+): Promise<string[]> {
+  const category = await prisma.category.findUnique({
+    where: {
+      id: categoryId,
+    },
+    select: {
+      id: true,
+      isActive: true,
+    },
+  });
+
+  if (!category || !category.isActive) {
+    throw new CategoryVisibilityError(
+      "Category is not available",
+      404,
+    );
+  }
+
+  const categoryIds: string[] = [category.id];
+  let currentLevelIds: string[] = [category.id];
+
+  while (currentLevelIds.length > 0) {
+    const children = await prisma.category.findMany({
+      where: {
+        parentId: {
+          in: currentLevelIds,
+        },
+        isActive: true,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    currentLevelIds = children.map((child) => child.id);
+    categoryIds.push(...currentLevelIds);
+  }
+
+  return categoryIds;
+}

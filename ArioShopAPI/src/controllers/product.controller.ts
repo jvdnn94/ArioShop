@@ -1,9 +1,4 @@
-
-import type {
-  Request,
-  Response,
-  NextFunction,
-} from 'express';
+import type { Request, Response, NextFunction } from "express";
 
 import {
   createProduct,
@@ -11,12 +6,16 @@ import {
   deactivateProduct,
   ProductServiceError,
   activateProduct,
-} from '../services/product.service';
+  getProducts,
+  getProductBySlug,
+} from "../services/product.service";
+
 
 import type {
   CreateProductInput,
+  GetProductsQuery,
   UpdateProductInput,
-} from '../validators/product.validator';
+} from "../validators/product.validator";
 
 // Create product
 export async function createProductController(
@@ -27,7 +26,7 @@ export async function createProductController(
   try {
     if (!req.user) {
       res.status(401).json({
-        message: 'Authentication required',
+        message: "Authentication required",
       });
       return;
     }
@@ -37,7 +36,7 @@ export async function createProductController(
     const product = await createProduct(data, req.user.id);
 
     res.status(201).json({
-      message: 'Product created successfully',
+      message: "Product created successfully",
       product,
     });
   } catch (error: unknown) {
@@ -61,9 +60,9 @@ export async function updateProductController(
   try {
     const productId = req.params.productId;
 
-    if (typeof productId !== 'string') {
+    if (typeof productId !== "string") {
       res.status(400).json({
-        message: 'Invalid product ID',
+        message: "Invalid product ID",
       });
       return;
     }
@@ -73,7 +72,7 @@ export async function updateProductController(
     const product = await updateProduct(productId, data);
 
     res.status(200).json({
-      message: 'Product updated successfully',
+      message: "Product updated successfully",
       product,
     });
   } catch (error: unknown) {
@@ -97,9 +96,9 @@ export async function deactivateProductController(
   try {
     const productId = req.params.productId;
 
-    if (typeof productId !== 'string') {
+    if (typeof productId !== "string") {
       res.status(400).json({
-        message: 'Invalid product ID',
+        message: "Invalid product ID",
       });
       return;
     }
@@ -107,7 +106,7 @@ export async function deactivateProductController(
     const product = await deactivateProduct(productId);
 
     res.status(200).json({
-      message: 'Product deactivated successfully',
+      message: "Product deactivated successfully",
       product,
     });
   } catch (error: unknown) {
@@ -131,9 +130,9 @@ export async function activateProductController(
   try {
     const productId = req.params.productId;
 
-    if (typeof productId !== 'string') {
+    if (typeof productId !== "string") {
       res.status(400).json({
-        message: 'Invalid product ID',
+        message: "Invalid product ID",
       });
       return;
     }
@@ -141,7 +140,64 @@ export async function activateProductController(
     const product = await activateProduct(productId);
 
     res.status(200).json({
-      message: 'Product activated successfully',
+      message: "Product activated successfully",
+      product,
+    });
+  } catch (error: unknown) {
+    if (error instanceof ProductServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+// Get all products
+export async function getProductsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const query = res.locals.validatedQuery as GetProductsQuery;
+
+    const result = await getProducts(query);
+
+    res.status(200).json(result);
+  } catch (error: unknown) {
+    if (error instanceof ProductServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+// Get product details by slug
+export async function getProductBySlugController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const slug = req.params.slug;
+
+    if (typeof slug !== "string") {
+      res.status(400).json({
+        message: "Invalid product slug",
+      });
+      return;
+    }
+
+    const product = await getProductBySlug(slug);
+
+    res.status(200).json({
       product,
     });
   } catch (error: unknown) {

@@ -1,13 +1,14 @@
-
 import { InventoryMovementType, Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 import type {
   CreateProductInput,
   UpdateProductInput,
+  GetProductsQuery,
 } from "../validators/product.validator";
 import {
   ensureCategoryIsVisible,
   CategoryVisibilityError,
+  getCategoryDescendantIds,
 } from "../utils/category.utils";
 
 export class ProductServiceError extends Error {
@@ -20,6 +21,482 @@ export class ProductServiceError extends Error {
   }
 }
 
+const publicProductSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  description: true,
+  price: true,
+  discountPercent: true,
+  brand: true,
+  stockQuantity: true,
+  reservedQuantity: true,
+} satisfies Prisma.ProductSelect;
+
+// Get all active products
+
+//نسخه اولیه
+
+// export async function getProducts(query: GetProductsQuery) {
+//   const {
+//     search,
+//     categoryId,
+//     minPrice,
+//     maxPrice,
+//     inStock,
+//     onSale,
+//     minRating,
+//     sortBy,
+//     sortOrder,
+//     page,
+//     limit,
+//   } = query;
+
+//   if (
+//     !Number.isInteger(page) ||
+//     !Number.isInteger(limit) ||
+//     page < 1 ||
+//     limit < 1 ||
+//     limit > 100
+//   ) {
+//     throw new ProductServiceError("Invalid pagination parameters", 400);
+//   }
+
+//   const skip = (page - 1) * limit;
+//   let where: Prisma.ProductWhereInput = {
+//     isActive: true,
+//   };
+
+//   if (search) {
+//     where.OR = [
+//       {
+//         name: {
+//           contains: search,
+//           mode: "insensitive",
+//         },
+//       },
+//       {
+//         brand: {
+//           contains: search,
+//           mode: "insensitive",
+//         },
+//       },
+//     ];
+//   }
+
+//   if (categoryId) {
+//     const categoryIds = await getCategoryDescendantIds(categoryId);
+
+//     where.categoryId = {
+//       in: categoryIds,
+//     };
+//   }
+
+//   const priceConditions: Prisma.Sql[] = [];
+
+//   if (minPrice !== undefined) {
+//     priceConditions.push(
+//       Prisma.sql`
+//       ("price" * (1 - "discountPercent" / 100)) >= ${minPrice}
+//     `,
+//     );
+//   }
+
+//   if (maxPrice !== undefined) {
+//     priceConditions.push(
+//       Prisma.sql`
+//       ("price" * (1 - "discountPercent" / 100)) <= ${maxPrice}
+//     `,
+//     );
+//   }
+
+//   const stockConditions: Prisma.Sql[] = [];
+
+//   if (inStock === true) {
+//     stockConditions.push(
+//       Prisma.sql`("stockQuantity" - "reservedQuantity") > 0`,
+//     );
+//   }
+
+//   if (inStock === false) {
+//     stockConditions.push(
+//       Prisma.sql`("stockQuantity" - "reservedQuantity") <= 0`,
+//     );
+//   }
+
+//   const sqlConditions = [...priceConditions, ...stockConditions];
+
+//   if (sqlConditions.length > 0) {
+//     const filteredProducts = await prisma.$queryRaw<{ id: string }[]>(
+//       Prisma.sql`
+//       SELECT "id"
+//       FROM "Product"
+//       WHERE "isActive" = true
+//       AND ${Prisma.join(sqlConditions, " AND ")}
+//     `,
+//     );
+
+//     where = {
+//       ...where,
+//       id: {
+//         in: filteredProducts.map((product) => product.id),
+//       },
+//     };
+//   }
+
+//   if (onSale !== undefined) {
+//     where.discountPercent = onSale ? { gt: 0 } : { equals: 0 };
+//   }
+
+//   const [products, total] = await prisma.$transaction([
+//     prisma.product.findMany({
+//       where,
+//       select: publicProductSelect,
+//       orderBy: {
+//         createdAt: "desc",
+//       },
+//       skip,
+//       take: limit,
+//     }),
+
+//     prisma.product.count({
+//       where,
+//     }),
+//   ]);
+//   const productIds = products.map((product) => product.id);
+
+//   const ratingSummaries = await prisma.rating.groupBy({
+//     by: ["productId"],
+//     where: {
+//       productId: {
+//         in: productIds,
+//       },
+//     },
+//     _avg: {
+//       value: true,
+//     },
+//     _count: {
+//       _all: true,
+//     },
+//   });
+
+//   const ratingsByProductId = new Map(
+//     ratingSummaries.map((summary) => [
+//       summary.productId,
+//       {
+//         averageRating:
+//           summary._avg.value === null
+//             ? null
+//             : Number(summary._avg.value.toFixed(2)),
+//         ratingCount: summary._count._all,
+//       },
+//     ]),
+//   );
+
+//   return {
+//     products: products.map(
+//       ({ stockQuantity, reservedQuantity, ...product }) => {
+//         const rating = ratingsByProductId.get(product.id);
+
+//         return {
+//           ...product,
+//           effectivePrice:
+//             Number(product.price) * (1 - Number(product.discountPercent) / 100),
+//           inStock: stockQuantity - reservedQuantity > 0,
+//           averageRating: rating?.averageRating ?? null,
+//           ratingCount: rating?.ratingCount ?? 0,
+//         };
+//       },
+//     ),
+//     pagination: {
+//       page,
+//       limit,
+//       total,
+//       totalPages: Math.ceil(total / limit),
+//       hasNextPage: page * limit < total,
+//       hasPreviousPage: page > 1,
+//     },
+//   };
+// }
+
+export async function getProducts(query: GetProductsQuery) {
+  const {
+    search,
+    categoryId,
+    minPrice,
+    maxPrice,
+    inStock,
+    onSale,
+    minRating,
+    sortBy,
+    sortOrder,
+    page,
+    limit,
+  } = query;
+
+  if (
+    !Number.isInteger(page) ||
+    !Number.isInteger(limit) ||
+    page < 1 ||
+    limit < 1 ||
+    limit > 100
+  ) {
+    throw new ProductServiceError("Invalid pagination parameters", 400);
+  }
+
+  const skip = (page - 1) * limit;
+
+  const conditions: Prisma.Sql[] = [Prisma.sql`p."isActive" = true`];
+
+  if (search) {
+    conditions.push(
+      Prisma.sql`
+      (
+        p."name" ILIKE ${`%${search}%`}
+        OR p."brand" ILIKE ${`%${search}%`}
+      )
+    `,
+    );
+  }
+
+  if (categoryId) {
+    const categoryIds = await getCategoryDescendantIds(categoryId);
+
+    conditions.push(
+      Prisma.sql`p."categoryId" IN (${Prisma.join(categoryIds)})`,
+    );
+  }
+
+  if (minPrice !== undefined) {
+    conditions.push(
+      Prisma.sql`
+      (p."price" * (1 - p."discountPercent" / 100)) >= ${minPrice}
+    `,
+    );
+  }
+
+  if (maxPrice !== undefined) {
+    conditions.push(
+      Prisma.sql`
+      (p."price" * (1 - p."discountPercent" / 100)) <= ${maxPrice}
+    `,
+    );
+  }
+
+  if (inStock === true) {
+    conditions.push(
+      Prisma.sql`
+      (p."stockQuantity" - p."reservedQuantity") > 0
+    `,
+    );
+  }
+
+  if (inStock === false) {
+    conditions.push(
+      Prisma.sql`
+      (p."stockQuantity" - p."reservedQuantity") <= 0
+    `,
+    );
+  }
+
+  if (onSale !== undefined) {
+    conditions.push(
+      onSale
+        ? Prisma.sql`p."discountPercent" > 0`
+        : Prisma.sql`p."discountPercent" = 0`,
+    );
+  }
+
+  if (minRating !== undefined) {
+    conditions.push(Prisma.sql`r."averageRating" >= ${minRating}`);
+  }
+  let orderBy: Prisma.Sql;
+
+  switch (sortBy) {
+    case "price":
+      orderBy =
+        sortOrder === "asc"
+          ? Prisma.sql`p."price" * (1 - p."discountPercent" / 100) ASC`
+          : Prisma.sql`p."price" * (1 - p."discountPercent" / 100) DESC`;
+      break;
+
+    case "sales":
+      orderBy =
+        sortOrder === "asc"
+          ? Prisma.sql`p."soldQuantity" ASC`
+          : Prisma.sql`p."soldQuantity" DESC`;
+      break;
+
+    case "rating":
+      orderBy =
+        sortOrder === "asc"
+          ? Prisma.sql`r."averageRating" ASC NULLS LAST`
+          : Prisma.sql`r."averageRating" DESC NULLS LAST`;
+      break;
+
+    case "newest":
+    default:
+      orderBy = Prisma.sql`p."createdAt" DESC`;
+      break;
+  }
+
+  const products = await prisma.$queryRaw<
+    {
+      id: string;
+      name: string;
+      slug: string;
+      description: string;
+      price: Prisma.Decimal;
+      discountPercent: Prisma.Decimal;
+      brand: string;
+      stockQuantity: number;
+      reservedQuantity: number;
+      createdAt: Date;
+      averageRating: number | null;
+      ratingCount: number;
+    }[]
+  >(Prisma.sql`
+  SELECT
+    p."id",
+    p."name",
+    p."slug",
+    p."description",
+    p."price",
+    p."discountPercent",
+    p."brand",
+    p."stockQuantity",
+    p."reservedQuantity",
+    p."createdAt",
+
+    r."averageRating",
+    COALESCE(r."ratingCount", 0)::int AS "ratingCount"
+
+  FROM "Product" p
+
+  LEFT JOIN (
+    SELECT
+      "productId",
+      AVG("value")::double precision AS "averageRating",
+      COUNT(*) AS "ratingCount"
+    FROM "Rating"
+    GROUP BY "productId"
+  ) r ON p."id" = r."productId"
+
+  WHERE ${Prisma.join(conditions, " AND ")}
+
+  ORDER BY ${orderBy}, p."id" ASC
+
+  LIMIT ${limit}
+  OFFSET ${skip}
+`);
+
+  const countResult = await prisma.$queryRaw<{ total: number }[]>(
+    Prisma.sql`
+    SELECT COUNT(*)::int AS "total"
+    FROM "Product" p
+
+    LEFT JOIN (
+      SELECT
+        "productId",
+        AVG("value") AS "averageRating"
+      FROM "Rating"
+      GROUP BY "productId"
+    ) r ON p."id" = r."productId"
+
+    WHERE ${Prisma.join(conditions, " AND ")}
+  `,
+  );
+
+  const total = countResult[0].total;
+
+  return {
+    products: products.map(
+      ({ stockQuantity, reservedQuantity, ...product }) => ({
+        ...product,
+        effectivePrice:
+          Number(product.price) * (1 - Number(product.discountPercent) / 100),
+        inStock: stockQuantity - reservedQuantity > 0,
+        averageRating: product.averageRating,
+        ratingCount: product.ratingCount,
+      }),
+    ),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+      hasNextPage: page * limit < total,
+      hasPreviousPage: page > 1,
+    },
+  };
+}
+
+// Get product details by slug
+
+export async function getProductBySlug(slug: string) {
+  const product = await prisma.product.findFirst({
+    where: {
+      slug,
+      isActive: true,
+    },
+    select: {
+      ...publicProductSelect,
+
+      category: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+        },
+      },
+
+      images: {
+        select: {
+          id: true,
+          url: true,
+          altText: true,
+          isPrimary: true,
+          sortOrder: true,
+        },
+        orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
+      },
+    },
+  });
+
+  if (!product) {
+    throw new ProductServiceError("Product not found", 404);
+  }
+
+  const ratingSummary = await prisma.rating.aggregate({
+    where: {
+      productId: product.id,
+    },
+    _avg: {
+      value: true,
+    },
+    _count: {
+      _all: true,
+    },
+  });
+
+  const { stockQuantity, reservedQuantity, ...publicProduct } = product;
+
+  return {
+    ...publicProduct,
+
+    effectivePrice:
+      Number(publicProduct.price) *
+      (1 - Number(publicProduct.discountPercent) / 100),
+
+    inStock: stockQuantity - reservedQuantity > 0,
+
+    averageRating: ratingSummary._avg.value
+      ? Number(ratingSummary._avg.value.toFixed(2))
+      : null,
+
+    ratingCount: ratingSummary._count._all,
+  };
+}
 // Create product
 export async function createProduct(
   data: CreateProductInput,
@@ -52,6 +529,7 @@ export async function createProduct(
           name: data.name,
           slug: data.slug,
           description: data.description,
+          costPrice: data.costPrice,
           price: data.price,
           discountPercent: data.discountPercent,
           brand: data.brand,

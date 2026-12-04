@@ -6,6 +6,8 @@ import {
   updateProductController,
   deactivateProductController,
   activateProductController,
+  getProductsController,
+  getProductBySlugController,
 } from '../controllers/product.controller';
 
 import { authenticate } from '../middlewares/auth.middleware';
@@ -14,6 +16,7 @@ import { validateMW } from '../middlewares/validate.middleware';
 
 import {
   createProductSchema,
+  getProductsQuerySchema,
   updateProductSchema,
 } from '../validators/product.validator';
 
@@ -54,5 +57,12 @@ router.patch(
   authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   activateProductController,
 );
+
+router.get(
+  "/",
+  validateMW(getProductsQuerySchema, "query"),
+  getProductsController,
+);
+router.get('/:slug', getProductBySlugController);
 
 export default router;

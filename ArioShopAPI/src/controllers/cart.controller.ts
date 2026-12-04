@@ -167,8 +167,6 @@ export async function removeCartItemController(
   }
 }
 
-
-
 export async function saveCartItem(
   req: Request,
   res: Response,

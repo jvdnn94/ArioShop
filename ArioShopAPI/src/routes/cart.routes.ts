@@ -5,8 +5,6 @@ import {
   addCartItemController,
   updateCartItemController,
   removeCartItemController,
-  applyCoupon,
-  removeCoupon,
   saveCartItem,
   moveSavedItem,
   deleteSavedItem,
@@ -42,11 +40,6 @@ router.patch(
 
 // Remove item
 router.delete("/items/:itemId", removeCartItemController);
-
-router.post("/coupon", validateMW(applyCartCouponSchema, "body"), applyCoupon);
-
-router.delete("/coupon", removeCoupon);
-
 
 // Saved cart
 router.post("/items/:itemId/save", saveCartItem);
