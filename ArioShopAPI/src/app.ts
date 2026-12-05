@@ -18,6 +18,7 @@ import ratingRoutes from "./routes/rating.routes";
 import Cartroutes from "./routes/cart.routes";
 import couponRoutes from "./routes/coupon.routes";
 import checkoutRouter from "./routes/checkout.routes";
+import imageKitRoutes from './routes/imagekit.routes';
 
 const app = express();
 
@@ -98,6 +99,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/products", productRoutes);
+app.use('/api/imagekit', imageKitRoutes);
 app.use("/api/products", commentRoutes);
 app.use("/api/products", ratingRoutes);
 app.use("/api/cart", Cartroutes);

@@ -11,6 +11,8 @@ import {
   getCategoryDescendantIds,
 } from "../utils/category.utils";
 
+import { verifyImageKitFile, getImageKitClient } from "../lib/imagekit";
+
 export class ProductServiceError extends Error {
   statusCode: number;
 
@@ -537,15 +539,59 @@ export async function getProductBySlug(slug: string) {
   };
 }
 // Create product
+
 export async function createProduct(
   data: CreateProductInput,
   createdById: string,
 ) {
+  const images = data.images ?? [];
+
+  // Image IDs are not valid when creating a new product.
+  if (images.some((image) => image.id !== undefined)) {
+    throw new ProductServiceError(
+      "Image IDs cannot be provided when creating a product",
+      400,
+    );
+  }
+
+  // Verify uploaded files through ImageKit.
+  const verifiedImages = await Promise.all(
+    images.map(async (image) => {
+      if (!image.fileId) {
+        throw new ProductServiceError("ImageKit file ID is required", 400);
+      }
+
+      try {
+        const verified = await verifyImageKitFile(image.fileId);
+
+        return {
+          fileId: verified.fileId,
+          url: verified.url,
+          altText: image.altText ?? null,
+          isPrimary: image.isPrimary ?? false,
+          sortOrder: image.sortOrder ?? 0,
+        };
+      } catch {
+        throw new ProductServiceError(
+          "One or more images could not be verified through ImageKit",
+          400,
+        );
+      }
+    }),
+  );
+
+  // If no image is explicitly primary, make the first one primary.
+  if (
+    verifiedImages.length > 0 &&
+    !verifiedImages.some((image) => image.isPrimary)
+  ) {
+    verifiedImages[0].isPrimary = true;
+  }
+
   try {
     await ensureCategoryIsVisible(data.categoryId);
 
     return await prisma.$transaction(async (tx) => {
-      // Check duplicate slug
       const existingProduct = await tx.product.findUnique({
         where: {
           slug: data.slug,
@@ -562,7 +608,6 @@ export async function createProduct(
         );
       }
 
-      // Create product
       const product = await tx.product.create({
         data: {
           name: data.name,
@@ -578,7 +623,15 @@ export async function createProduct(
         },
       });
 
-      // Record initial stock movement
+      if (verifiedImages.length > 0) {
+        await tx.productImage.createMany({
+          data: verifiedImages.map((image) => ({
+            productId: product.id,
+            ...image,
+          })),
+        });
+      }
+
       if (data.stockQuantity > 0) {
         await tx.inventoryMovement.create({
           data: {
@@ -593,7 +646,16 @@ export async function createProduct(
         });
       }
 
-      return product;
+      return tx.product.findUniqueOrThrow({
+        where: {
+          id: product.id,
+        },
+        include: {
+          images: {
+            orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
+          },
+        },
+      });
     });
   } catch (error: unknown) {
     if (error instanceof CategoryVisibilityError) {
@@ -604,7 +666,6 @@ export async function createProduct(
       throw error;
     }
 
-    // Handle duplicate slug race condition
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
@@ -620,18 +681,19 @@ export async function createProduct(
 }
 
 // Update product
+
 export async function updateProduct(
   productId: string,
   data: UpdateProductInput,
 ) {
+  const { images: _images, ...productData } = data;
+  const images = data.images;
+
   try {
-    // Check whether product exists
     const existingProduct = await prisma.product.findUnique({
-      where: {
-        id: productId,
-      },
-      select: {
-        id: true,
+      where: { id: productId },
+      include: {
+        images: true,
       },
     });
 
@@ -639,20 +701,14 @@ export async function updateProduct(
       throw new ProductServiceError("Product not found", 404);
     }
 
-    // Validate category and its ancestors if categoryId is provided
     if (data.categoryId !== undefined) {
       await ensureCategoryIsVisible(data.categoryId);
     }
 
-    // Check duplicate slug
     if (data.slug) {
       const existingSlug = await prisma.product.findUnique({
-        where: {
-          slug: data.slug,
-        },
-        select: {
-          id: true,
-        },
+        where: { slug: data.slug },
+        select: { id: true },
       });
 
       if (existingSlug && existingSlug.id !== productId) {
@@ -663,12 +719,179 @@ export async function updateProduct(
       }
     }
 
-    // Update product
+    // If images is omitted, leave existing images unchanged.
+    if (images !== undefined) {
+      const existingImagesById = new Map(
+        existingProduct.images.map((image) => [image.id, image]),
+      );
+
+      // Ensure every supplied image ID belongs to this product.
+      for (const image of images) {
+        if (image.id && !existingImagesById.has(image.id)) {
+          throw new ProductServiceError(
+            "An image does not belong to this product",
+            400,
+          );
+        }
+      }
+
+      const verifiedImages = await Promise.all(
+        images.map(async (image, index) => {
+          const existingImage = image.id
+            ? existingImagesById.get(image.id)
+            : undefined;
+
+          if (existingImage) {
+            const replacingFile =
+              image.fileId !== undefined &&
+              image.fileId !== existingImage.fileId;
+
+            if (!replacingFile) {
+              return {
+                id: existingImage.id,
+                fileId: existingImage.fileId,
+                url: existingImage.url,
+                altText:
+                  image.altText !== undefined
+                    ? image.altText
+                    : existingImage.altText,
+                isPrimary: image.isPrimary ?? existingImage.isPrimary,
+                sortOrder: image.sortOrder ?? existingImage.sortOrder,
+              };
+            }
+          }
+
+          if (!image.fileId) {
+            throw new ProductServiceError(
+              "ImageKit file ID is required for a new or replaced image",
+              400,
+            );
+          }
+
+          try {
+            const verified = await verifyImageKitFile(image.fileId);
+
+            return {
+              id: existingImage?.id,
+              fileId: verified.fileId,
+              url: verified.url,
+              altText: image.altText ?? null,
+              isPrimary: image.isPrimary ?? false,
+              sortOrder: image.sortOrder ?? index,
+            };
+          } catch {
+            throw new ProductServiceError(
+              "One or more images could not be verified through ImageKit",
+              400,
+            );
+          }
+        }),
+      );
+
+      if (
+        verifiedImages.length > 0 &&
+        !verifiedImages.some((image) => image.isPrimary)
+      ) {
+        verifiedImages[0].isPrimary = true;
+      }
+
+      const retainedImageIds = new Set(
+        verifiedImages
+          .map((image) => image.id)
+          .filter((id): id is string => id !== undefined),
+      );
+
+      const removedImages = existingProduct.images.filter(
+        (image) => !retainedImageIds.has(image.id),
+      );
+
+      const replacedImages = verifiedImages
+        .filter((image) => image.id !== undefined)
+        .map((image) => {
+          const oldImage = existingImagesById.get(image.id!);
+
+          return oldImage && oldImage.fileId !== image.fileId
+            ? oldImage
+            : undefined;
+        })
+        .filter((image) => image !== undefined);
+
+      const filesToDelete = [...removedImages, ...replacedImages].map(
+        (image) => image.fileId,
+      );
+
+      const { images: _images, ...productData } = data;
+
+      const updatedProduct = await prisma.$transaction(async (tx) => {
+        await tx.product.update({
+          where: { id: productId },
+          data: productData as Prisma.ProductUncheckedUpdateInput,
+        });
+
+        await tx.productImage.deleteMany({
+          where: {
+            productId,
+            id: {
+              notIn: [...retainedImageIds],
+            },
+          },
+        });
+
+        for (const image of verifiedImages) {
+          const imageData = {
+            fileId: image.fileId,
+            url: image.url,
+            altText: image.altText,
+            isPrimary: image.isPrimary,
+            sortOrder: image.sortOrder,
+          };
+
+          if (image.id) {
+            await tx.productImage.update({
+              where: { id: image.id },
+              data: imageData,
+            });
+          } else {
+            await tx.productImage.create({
+              data: {
+                productId,
+                ...imageData,
+              },
+            });
+          }
+        }
+
+        return tx.product.findUniqueOrThrow({
+          where: { id: productId },
+          include: {
+            images: {
+              orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
+            },
+          },
+        });
+      });
+
+      // Delete removed/replaced files only after DB transaction succeeds.
+      for (const fileId of filesToDelete) {
+        try {
+          await getImageKitClient().files.delete(fileId);
+        } catch (error) {
+          console.error(`Failed to delete ImageKit file ${fileId}:`, error);
+        }
+      }
+
+      return updatedProduct;
+    }
+
+    // No images field: update product fields only.
     return await prisma.product.update({
-      where: {
-        id: productId,
+      where: { id: productId },
+      data: productData as Prisma.ProductUncheckedUpdateInput,
+      include: {
+        images: {
+          orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
+        },
       },
-      data,
     });
   } catch (error: unknown) {
     if (error instanceof CategoryVisibilityError) {
@@ -679,7 +902,6 @@ export async function updateProduct(
       throw error;
     }
 
-    // Handle duplicate slug race condition
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
@@ -690,7 +912,6 @@ export async function updateProduct(
       );
     }
 
-    // Handle product deletion between lookup and update
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2025"

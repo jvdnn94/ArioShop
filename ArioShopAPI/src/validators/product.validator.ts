@@ -1,6 +1,68 @@
 import { z } from "zod";
 
 // ===============================
+// Product images
+// ===============================
+
+export const productImageSchema = z
+  .object({
+    id: z.string().trim().min(1).optional(),
+
+    fileId: z.string().trim().min(1).max(255).optional(),
+
+    altText: z.string().trim().max(200).nullable().optional(),
+
+    isPrimary: z.boolean().optional(),
+
+    sortOrder: z.number().int().min(0).optional(),
+  })
+  .refine(
+    (image) => image.id !== undefined || image.fileId !== undefined,
+    {
+      message: "Either image ID or ImageKit file ID is required",
+    },
+  );
+
+export const productImagesSchema = z
+  .array(productImageSchema)
+  .max(10, "A product cannot have more than 10 images")
+  .superRefine((images, ctx) => {
+    const primaryCount = images.filter(
+      (image) => image.isPrimary === true,
+    ).length;
+
+    if (primaryCount > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only one image can be primary",
+      });
+    }
+
+    const ids = images
+      .map((image) => image.id)
+      .filter((id): id is string => id !== undefined);
+
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Duplicate image IDs are not allowed",
+      });
+    }
+
+    const fileIds = images
+      .map((image) => image.fileId)
+      .filter((id): id is string => id !== undefined);
+
+    if (new Set(fileIds).size !== fileIds.length) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Duplicate ImageKit file IDs are not allowed",
+      });
+    }
+  });
+
+
+// ===============================
 // Create product
 // ===============================
 
@@ -66,6 +128,7 @@ export const createProductSchema = z.object({
     .min(0, "Stock quantity cannot be negative"),
 
   categoryId: z.string().min(1, "Category is required"),
+  images: productImagesSchema.optional(),
 
   isActive: z.boolean().default(true),
 });
