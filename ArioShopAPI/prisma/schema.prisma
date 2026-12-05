@@ -103,9 +103,38 @@ model User {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  refreshTokens RefreshToken[]
 
   @@index([role])
   @@index([isActive])
+}
+
+// ==========================================
+// REFRESH TOKEN
+// ==========================================
+
+model RefreshToken {
+  id                String   @id @default(cuid())
+  userId            String
+  familyId          String
+  tokenHash         String   @unique
+
+  expiresAt         DateTime
+  usedAt            DateTime?
+  revokedAt         DateTime?
+  familyExpiresAt   DateTime
+
+  replacedByTokenId String?  @unique
+  replacedBy        RefreshToken? @relation("TokenRotation", fields: [replacedByTokenId], references: [id])
+  previousToken     RefreshToken? @relation("TokenRotation")
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId, familyId])
+  @@index([expiresAt])
 }
 
 // ==========================================

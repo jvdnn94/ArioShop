@@ -5,8 +5,10 @@ export interface AccessTokenPayload {
   userId: string;
 }
 
+const ACCESS_TOKEN_TTL = '15m';
+
 export function verifyAccessToken(
-  token: string
+  token: string,
 ): AccessTokenPayload {
   const secret = process.env.JWT_SECRET;
 
@@ -24,7 +26,7 @@ export function verifyAccessToken(
     decoded.userId.length === 0
   ) {
     throw new jwt.JsonWebTokenError(
-      'Invalid access token payload'
+      'Invalid access token payload',
     );
   }
 
@@ -32,8 +34,6 @@ export function verifyAccessToken(
     userId: decoded.userId,
   };
 }
-
-
 
 export function generateAccessToken(userId: string): string {
   const secret = process.env.JWT_SECRET;
@@ -47,7 +47,7 @@ export function generateAccessToken(userId: string): string {
     secret,
     {
       algorithm: 'HS256',
-      expiresIn: '24h',
-    }
+      expiresIn: ACCESS_TOKEN_TTL,
+    },
   );
 }
