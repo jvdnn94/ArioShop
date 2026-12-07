@@ -22,9 +22,6 @@ function calculateSellingPrice(
     .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 }
 
-
-
-
 // Add product to cart
 
 export async function addCartItem(
@@ -135,7 +132,6 @@ export async function getCart(userId: string) {
   const cart = await prisma.cart.findFirst({
     where: { userId, status: "ACTIVE" },
     include: {
-     
       items: {
         include: {
           product: {
@@ -149,9 +145,17 @@ export async function getCart(userId: string) {
               reservedQuantity: true,
               isActive: true,
               images: {
-                orderBy: { createdAt: "asc" },
+                orderBy: [
+                  { isPrimary: "desc" },
+                  { sortOrder: "asc" },
+                  { createdAt: "asc" },
+                  { id: "asc" },
+                ],
                 take: 1,
-                select: { id: true, url: true },
+                select: {
+                  id: true,
+                  url: true,
+                },
               },
             },
           },
@@ -167,8 +171,6 @@ export async function getCart(userId: string) {
       id: null,
       items: [],
       subtotal: zero,
-    
-      
     };
   }
 
@@ -287,8 +289,6 @@ export async function updateCartItem(
   });
 }
 
-
-
 // Remove product from cart
 export async function removeCartItem(userId: string, itemId: string) {
   const item = await prisma.cartItem.findFirst({
@@ -314,8 +314,6 @@ export async function removeCartItem(userId: string, itemId: string) {
     },
   });
 }
-
-
 
 async function getOrCreateSavedCart(userId: string) {
   const existingCart = await prisma.cart.findFirst({
@@ -617,5 +615,3 @@ export async function getSavedCart(userId: string) {
 
   return savedCart;
 }
-
-

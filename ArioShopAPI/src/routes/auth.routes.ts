@@ -6,6 +6,7 @@ import {
   refresh,
   logout,
   logoutAll,
+  getCsrfToken,
 } from "../controllers/auth.controller";
 
 import { authenticate } from "../middlewares/auth.middleware";
@@ -14,6 +15,7 @@ import { validateMW } from "../middlewares/validate.middleware";
 
 const router = Router();
 
+router.get("/csrf", getCsrfToken);
 router.post("/register", validateMW(registerSchema), register);
 router.post("/login", validateMW(loginSchema), login);
 

@@ -167,40 +167,83 @@ export async function removeCartItemController(
   }
 }
 
+
 export async function saveCartItem(
   req: Request,
   res: Response,
   next: NextFunction,
-) {
+): Promise<void> {
   try {
+    if (!req.user) {
+      res.status(401).json({
+        message: "Authentication required",
+      });
+      return;
+    }
+
     const { itemId } = req.params;
-    if (typeof itemId !== "string") {
-      throw new CartServiceError("Invalid item ID", 400);
-    }
-
-    const result = await moveCartItemToSaved(res.locals.user.id, itemId);
-
-    res.status(200).json(result);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function moveSavedItem(req: Request, res: Response, next: NextFunction) {
-  try {
-    const itemId = req.params.itemId;
 
     if (typeof itemId !== "string") {
-      throw new CartServiceError("Invalid item ID", 400);
+      res.status(400).json({
+        message: "Invalid item ID",
+      });
+      return;
     }
 
-    const result = await moveSavedItemToCart(
-      res.locals.user.id,
+    const result = await moveCartItemToSaved(
+      req.user.id,
       itemId,
     );
 
     res.status(200).json(result);
-  } catch (error) {
+  } catch (error: unknown) {
+    if (error instanceof CartServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+export async function moveSavedItem(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        message: "Authentication required",
+      });
+      return;
+    }
+
+    const itemId = req.params.itemId;
+
+    if (typeof itemId !== "string") {
+      res.status(400).json({
+        message: "Invalid item ID",
+      });
+      return;
+    }
+
+    const result = await moveSavedItemToCart(
+      req.user.id,
+      itemId,
+    );
+
+    res.status(200).json(result);
+  } catch (error: unknown) {
+    if (error instanceof CartServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
     next(error);
   }
 }
@@ -209,21 +252,38 @@ export async function deleteSavedItem(
   req: Request,
   res: Response,
   next: NextFunction,
-) {
+): Promise<void> {
   try {
+    if (!req.user) {
+      res.status(401).json({
+        message: "Authentication required",
+      });
+      return;
+    }
+
     const itemId = req.params.itemId;
 
     if (typeof itemId !== "string") {
-      throw new CartServiceError("Invalid item ID", 400);
+      res.status(400).json({
+        message: "Invalid item ID",
+      });
+      return;
     }
 
     const result = await removeSavedItem(
-      res.locals.user.id,
+      req.user.id,
       itemId,
     );
 
     res.status(200).json(result);
-  } catch (error) {
+  } catch (error: unknown) {
+    if (error instanceof CartServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
     next(error);
   }
 }
@@ -232,12 +292,26 @@ export async function getSavedCartItems(
   req: Request,
   res: Response,
   next: NextFunction,
-) {
+): Promise<void> {
   try {
-    const result = await getSavedCart(res.locals.user.id);
+    if (!req.user) {
+      res.status(401).json({
+        message: "Authentication required",
+      });
+      return;
+    }
+
+    const result = await getSavedCart(req.user.id);
 
     res.status(200).json(result);
-  } catch (error) {
+  } catch (error: unknown) {
+    if (error instanceof CartServiceError) {
+      res.status(error.statusCode).json({
+        message: error.message,
+      });
+      return;
+    }
+
     next(error);
   }
 }

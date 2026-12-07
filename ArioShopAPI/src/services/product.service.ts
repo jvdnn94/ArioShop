@@ -221,6 +221,7 @@ const publicProductSelect = {
 //   };
 // }
 
+
 export async function getProducts(query: GetProductsQuery) {
   const {
     search,
@@ -251,34 +252,34 @@ export async function getProducts(query: GetProductsQuery) {
   const conditions: Prisma.Sql[] = [
     Prisma.sql`p."isActive" = true`,
     Prisma.sql`
-    p."categoryId" IN (
-      WITH RECURSIVE "VisibleCategory" ("id") AS (
-        SELECT c."id"
-        FROM "Category" c
-        WHERE c."parentId" IS NULL
-          AND c."isActive" = true
+      p."categoryId" IN (
+        WITH RECURSIVE "VisibleCategory" ("id") AS (
+          SELECT c."id"
+          FROM "Category" c
+          WHERE c."parentId" IS NULL
+            AND c."isActive" = true
 
-        UNION ALL
+          UNION ALL
 
-        SELECT child."id"
-        FROM "Category" child
-        INNER JOIN "VisibleCategory" parent
-          ON child."parentId" = parent."id"
-        WHERE child."isActive" = true
+          SELECT child."id"
+          FROM "Category" child
+          INNER JOIN "VisibleCategory" parent
+            ON child."parentId" = parent."id"
+          WHERE child."isActive" = true
+        )
+        SELECT "id" FROM "VisibleCategory"
       )
-      SELECT "id" FROM "VisibleCategory"
-    )
-  `,
+    `,
   ];
 
   if (search) {
     conditions.push(
       Prisma.sql`
-      (
-        p."name" ILIKE ${`%${search}%`}
-        OR p."brand" ILIKE ${`%${search}%`}
-      )
-    `,
+        (
+          p."name" ILIKE ${`%${search}%`}
+          OR p."brand" ILIKE ${`%${search}%`}
+        )
+      `,
     );
   }
 
@@ -301,32 +302,32 @@ export async function getProducts(query: GetProductsQuery) {
   if (minPrice !== undefined) {
     conditions.push(
       Prisma.sql`
-      (p."price" * (1 - p."discountPercent" / 100)) >= ${minPrice}
-    `,
+        (p."price" * (1 - p."discountPercent" / 100)) >= ${minPrice}
+      `,
     );
   }
 
   if (maxPrice !== undefined) {
     conditions.push(
       Prisma.sql`
-      (p."price" * (1 - p."discountPercent" / 100)) <= ${maxPrice}
-    `,
+        (p."price" * (1 - p."discountPercent" / 100)) <= ${maxPrice}
+      `,
     );
   }
 
   if (inStock === true) {
     conditions.push(
       Prisma.sql`
-      (p."stockQuantity" - p."reservedQuantity") > 0
-    `,
+        (p."stockQuantity" - p."reservedQuantity") > 0
+      `,
     );
   }
 
   if (inStock === false) {
     conditions.push(
       Prisma.sql`
-      (p."stockQuantity" - p."reservedQuantity") <= 0
-    `,
+        (p."stockQuantity" - p."reservedQuantity") <= 0
+      `,
     );
   }
 
@@ -339,8 +340,11 @@ export async function getProducts(query: GetProductsQuery) {
   }
 
   if (minRating !== undefined) {
-    conditions.push(Prisma.sql`r."averageRating" >= ${minRating}`);
+    conditions.push(
+      Prisma.sql`r."averageRating" >= ${minRating}`,
+    );
   }
+
   let orderBy: Prisma.Sql;
 
   switch (sortBy) {
@@ -385,72 +389,114 @@ export async function getProducts(query: GetProductsQuery) {
       createdAt: Date;
       averageRating: number | null;
       ratingCount: number;
+      primaryImageId: string | null;
+      primaryImageUrl: string | null;
+      primaryImageAltText: string | null;
     }[]
   >(Prisma.sql`
-  SELECT
-    p."id",
-    p."name",
-    p."slug",
-    p."description",
-    p."price",
-    p."discountPercent",
-    p."brand",
-    p."stockQuantity",
-    p."reservedQuantity",
-    p."createdAt",
-
-    r."averageRating",
-    COALESCE(r."ratingCount", 0)::int AS "ratingCount"
-
-  FROM "Product" p
-
-  LEFT JOIN (
     SELECT
-      "productId",
-      AVG("value")::double precision AS "averageRating",
-      COUNT(*) AS "ratingCount"
-    FROM "Rating"
-    GROUP BY "productId"
-  ) r ON p."id" = r."productId"
+      p."id",
+      p."name",
+      p."slug",
+      p."description",
+      p."price",
+      p."discountPercent",
+      p."brand",
+      p."stockQuantity",
+      p."reservedQuantity",
+      p."createdAt",
 
-  WHERE ${Prisma.join(conditions, " AND ")}
+      r."averageRating",
+      COALESCE(r."ratingCount", 0)::int AS "ratingCount",
 
-  ORDER BY ${orderBy}, p."id" ASC
+      primary_image."id" AS "primaryImageId",
+      primary_image."url" AS "primaryImageUrl",
+      primary_image."altText" AS "primaryImageAltText"
 
-  LIMIT ${limit}
-  OFFSET ${skip}
-`);
-
-  const countResult = await prisma.$queryRaw<{ total: number }[]>(
-    Prisma.sql`
-    SELECT COUNT(*)::int AS "total"
     FROM "Product" p
 
     LEFT JOIN (
       SELECT
         "productId",
-        AVG("value") AS "averageRating"
+        AVG("value")::double precision AS "averageRating",
+        COUNT(*) AS "ratingCount"
       FROM "Rating"
       GROUP BY "productId"
     ) r ON p."id" = r."productId"
 
+    LEFT JOIN LATERAL (
+      SELECT
+        pi."id",
+        pi."url",
+        pi."altText"
+      FROM "ProductImage" pi
+      WHERE pi."productId" = p."id"
+      ORDER BY
+        pi."isPrimary" DESC,
+        pi."sortOrder" ASC,
+        pi."createdAt" ASC,
+        pi."id" ASC
+      LIMIT 1
+    ) primary_image ON TRUE
+
     WHERE ${Prisma.join(conditions, " AND ")}
-  `,
+
+    ORDER BY ${orderBy}, p."id" ASC
+
+    LIMIT ${limit}
+    OFFSET ${skip}
+  `);
+
+  const countResult = await prisma.$queryRaw<{ total: number }[]>(
+    Prisma.sql`
+      SELECT COUNT(*)::int AS "total"
+      FROM "Product" p
+
+      LEFT JOIN (
+        SELECT
+          "productId",
+          AVG("value") AS "averageRating"
+        FROM "Rating"
+        GROUP BY "productId"
+      ) r ON p."id" = r."productId"
+
+      WHERE ${Prisma.join(conditions, " AND ")}
+    `,
   );
 
   const total = countResult[0].total;
 
   return {
     products: products.map(
-      ({ stockQuantity, reservedQuantity, ...product }) => ({
+      ({
+        stockQuantity,
+        reservedQuantity,
+        primaryImageId,
+        primaryImageUrl,
+        primaryImageAltText,
+        ...product
+      }) => ({
         ...product,
+
         effectivePrice:
-          Number(product.price) * (1 - Number(product.discountPercent) / 100),
+          Number(product.price) *
+          (1 - Number(product.discountPercent) / 100),
+
         inStock: stockQuantity - reservedQuantity > 0,
+
         averageRating: product.averageRating,
         ratingCount: product.ratingCount,
+
+        primaryImage: primaryImageId
+          ? {
+              id: primaryImageId,
+              url: primaryImageUrl,
+              altText: primaryImageAltText,
+            }
+          : null,
       }),
     ),
+
     pagination: {
       page,
       limit,

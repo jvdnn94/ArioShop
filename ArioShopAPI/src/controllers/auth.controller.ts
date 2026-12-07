@@ -231,3 +231,21 @@ export async function logoutAll(
     next(error);
   }
 }
+
+export async function getCsrfToken(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const csrfToken = readCookie(req, CSRF_COOKIE);
+
+  if (!csrfToken || !/^[a-f0-9]{64}$/i.test(csrfToken)) {
+    res.status(401).json({
+      message: "CSRF token is missing or invalid",
+    });
+    return;
+  }
+
+  res.status(200).json({
+    csrfToken,
+  });
+}
