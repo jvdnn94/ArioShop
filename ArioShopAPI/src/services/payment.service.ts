@@ -1,5 +1,7 @@
-
-import type { PaymentProvider as PaymentProviderType, Prisma } from "../generated/prisma/client";
+import type {
+  PaymentProvider as PaymentProviderType,
+  Prisma,
+} from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 import { getPaymentProvider } from "../payments/payment-provider.factory";
 
@@ -20,67 +22,53 @@ export async function initiateOrderPayment(
 ) {
   const provider = getPaymentProvider(providerType);
 
-  const { order, payment } = await prisma.$transaction(
-    async (tx) => {
-      // قفل کردن سفارش برای جلوگیری از درخواست‌های هم‌زمان
-      await tx.$queryRaw`
+  const { order, payment } = await prisma.$transaction(async (tx) => {
+    // قفل کردن سفارش برای جلوگیری از درخواست‌های هم‌زمان
+    await tx.$queryRaw`
         SELECT "id"
         FROM "Order"
         WHERE "id" = ${orderId}
         FOR UPDATE
       `;
 
-      const order = await tx.order.findFirst({
-        where: { id: orderId, userId },
-      });
+    const order = await tx.order.findFirst({
+      where: { id: orderId, userId },
+    });
 
-      if (!order) {
-        throw new PaymentError("Order not found", 404);
-      }
+    if (!order) {
+      throw new PaymentError("Order not found", 404);
+    }
 
-      if (order.status !== "PENDING_PAYMENT") {
-        throw new PaymentError(
-          "Order is not awaiting payment",
-          400,
-        );
-      }
+    if (order.status !== "PENDING_PAYMENT") {
+      throw new PaymentError("Order is not awaiting payment", 400);
+    }
 
-      if (
-        !order.paymentExpiresAt ||
-        order.paymentExpiresAt <= new Date()
-      ) {
-        throw new PaymentError(
-          "Payment time has expired",
-          400,
-        );
-      }
+    if (!order.paymentExpiresAt || order.paymentExpiresAt <= new Date()) {
+      throw new PaymentError("Payment time has expired", 400);
+    }
 
-      const pendingPayment = await tx.payment.findFirst({
-        where: {
-          orderId,
-          status: "PENDING",
-        },
-      });
+    const pendingPayment = await tx.payment.findFirst({
+      where: {
+        orderId,
+        status: "PENDING",
+      },
+    });
 
-      if (pendingPayment) {
-        throw new PaymentError(
-          "A payment attempt is already pending",
-          409,
-        );
-      }
+    if (pendingPayment) {
+      throw new PaymentError("A payment attempt is already pending", 409);
+    }
 
-      const payment = await tx.payment.create({
-        data: {
-          orderId: order.id,
-          amount: order.totalAmount,
-          provider: providerType,
-          status: "PENDING",
-        },
-      });
+    const payment = await tx.payment.create({
+      data: {
+        orderId: order.id,
+        amount: order.totalAmount,
+        provider: providerType,
+        status: "PENDING",
+      },
+    });
 
-      return { order, payment };
-    },
-  );
+    return { order, payment };
+  });
 
   try {
     const result = await provider.createPayment({
@@ -99,8 +87,7 @@ export async function initiateOrderPayment(
           authority: result.authority,
           transactionId: result.transactionId,
           failureReason:
-            result.errorMessage ??
-            "Payment request creation failed",
+            result.errorMessage ?? "Payment request creation failed",
         },
       });
 
@@ -150,6 +137,7 @@ async function finalizeProductSale(
   item: {
     id: string;
     productId: string;
+    variantId: string;
     quantity: number;
     productName: string;
   },
@@ -161,13 +149,13 @@ async function finalizeProductSale(
       stockAfter: number;
     }>
   >`
-    UPDATE "Product"
+    UPDATE "ProductVariant"
     SET
       "stockQuantity" = "stockQuantity" - ${item.quantity},
-      "reservedQuantity" = "reservedQuantity" - ${item.quantity},
-      "soldQuantity" = "soldQuantity" + ${item.quantity}
+      "reservedQuantity" = "reservedQuantity" - ${item.quantity}
     WHERE
-      "id" = ${item.productId}
+      "id" = ${item.variantId}
+      AND "productId" = ${item.productId}
       AND "stockQuantity" >= ${item.quantity}
       AND "reservedQuantity" >= ${item.quantity}
     RETURNING
@@ -177,15 +165,13 @@ async function finalizeProductSale(
   `;
 
   if (updated.length === 0) {
-    throw new PaymentError(
-      "Unable to finalize product stock",
-      409,
-    );
+    throw new PaymentError("Unable to finalize product variant stock", 409);
   }
 
   await tx.inventoryMovement.create({
     data: {
       productId: item.productId,
+      variantId: item.variantId,
       orderItemId: item.id,
       type: "SALE",
       quantity: -item.quantity,
@@ -196,11 +182,7 @@ async function finalizeProductSale(
   });
 }
 
-
-export async function verifyOrderPayment(
-  paymentId: string,
-  authority: string,
-) {
+export async function verifyOrderPayment(paymentId: string, authority: string) {
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
     include: { order: true },
@@ -255,8 +237,7 @@ export async function verifyOrderPayment(
       data: {
         status: "FAILED",
         transactionId: result.transactionId,
-        failureReason:
-          result.errorMessage ?? "Payment verification failed",
+        failureReason: result.errorMessage ?? "Payment verification failed",
       },
     });
 
@@ -268,7 +249,7 @@ export async function verifyOrderPayment(
     };
   }
 
-   // 3. Verified payment success.
+  // 3. Verified payment success.
   const finalized = await prisma.$transaction(async (tx) => {
     // Lock order to prevent concurrent finalization.
     await tx.$queryRaw`
@@ -377,7 +358,3 @@ export async function verifyOrderPayment(
     referenceId: result.referenceId,
   };
 }
-
-
-
-

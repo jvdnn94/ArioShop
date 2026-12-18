@@ -1,3 +1,4 @@
+
 import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 
@@ -11,7 +12,6 @@ export class CartServiceError extends Error {
   }
 }
 
-// Calculate the current discounted selling price
 function calculateSellingPrice(
   price: Prisma.Decimal,
   discountPercent: Prisma.Decimal,
@@ -22,68 +22,67 @@ function calculateSellingPrice(
     .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 }
 
-// Add product to cart
-
+// Add selected variant to cart
 export async function addCartItem(
   userId: string,
-  productId: string,
+  variantId: string,
   quantity: number,
 ) {
   return prisma.$transaction(async (tx) => {
-    const product = await tx.product.findUnique({
-      where: {
-        id: productId,
-      },
+    const variant = await tx.productVariant.findUnique({
+      where: { id: variantId },
       select: {
         id: true,
-        isActive: true,
-        price: true,
-        discountPercent: true,
+        colorName: true,
         stockQuantity: true,
         reservedQuantity: true,
+        isActive: true,
+        product: {
+          select: {
+            id: true,
+            isActive: true,
+            price: true,
+            discountPercent: true,
+          },
+        },
       },
     });
 
-    if (!product) {
-      throw new CartServiceError("Product not found", 404);
+    if (!variant) {
+      throw new CartServiceError("Product variant not found", 404);
     }
 
-    if (!product.isActive) {
-      throw new CartServiceError("Product is unavailable", 400);
+    if (!variant.isActive || !variant.product.isActive) {
+      throw new CartServiceError("Product variant is unavailable", 400);
     }
 
-    const availableStock = product.stockQuantity - product.reservedQuantity;
+    const availableStock =
+      variant.stockQuantity - variant.reservedQuantity;
 
     if (availableStock <= 0) {
-      throw new CartServiceError("Product is out of stock", 400);
+      throw new CartServiceError("Selected color is out of stock", 400);
     }
 
-    const cart = await tx.cart.findFirst({
+    let activeCart = await tx.cart.findFirst({
       where: {
         userId,
         status: "ACTIVE",
       },
-      select: {
-        id: true,
-      },
+      select: { id: true },
     });
 
-    const activeCart =
-      cart ??
-      (await tx.cart.create({
-        data: {
-          userId,
-        },
-        select: {
-          id: true,
-        },
-      }));
+    if (!activeCart) {
+      activeCart = await tx.cart.create({
+        data: { userId },
+        select: { id: true },
+      });
+    }
 
     const existingItem = await tx.cartItem.findUnique({
       where: {
-        cartId_productId: {
+        cartId_variantId: {
           cartId: activeCart.id,
-          productId,
+          variantId,
         },
       },
       select: {
@@ -103,24 +102,21 @@ export async function addCartItem(
 
     if (existingItem) {
       return tx.cartItem.update({
-        where: {
-          id: existingItem.id,
-        },
-        data: {
-          quantity: newQuantity,
-        },
+        where: { id: existingItem.id },
+        data: { quantity: newQuantity },
       });
     }
 
     const unitPriceAtAddition = calculateSellingPrice(
-      product.price,
-      product.discountPercent,
+      variant.product.price,
+      variant.product.discountPercent,
     );
 
     return tx.cartItem.create({
       data: {
         cartId: activeCart.id,
-        productId,
+        productId: variant.product.id,
+        variantId,
         quantity,
         unitPriceAtAddition,
       },
@@ -128,12 +124,26 @@ export async function addCartItem(
   });
 }
 
+// Get active cart
 export async function getCart(userId: string) {
   const cart = await prisma.cart.findFirst({
-    where: { userId, status: "ACTIVE" },
+    where: {
+      userId,
+      status: "ACTIVE",
+    },
     include: {
       items: {
         include: {
+          variant: {
+            select: {
+              id: true,
+              colorName: true,
+              colorHex: true,
+              stockQuantity: true,
+              reservedQuantity: true,
+              isActive: true,
+            },
+          },
           product: {
             select: {
               id: true,
@@ -141,8 +151,6 @@ export async function getCart(userId: string) {
               slug: true,
               price: true,
               discountPercent: true,
-              stockQuantity: true,
-              reservedQuantity: true,
               isActive: true,
               images: {
                 orderBy: [
@@ -176,22 +184,27 @@ export async function getCart(userId: string) {
 
   const items = cart.items.map((item) => {
     const product = item.product;
+    const variant = item.variant;
 
     const currentUnitPrice = calculateSellingPrice(
       product.price,
       product.discountPercent,
     );
 
-    const availableStock = product.stockQuantity - product.reservedQuantity;
+    const availableStock =
+      variant.stockQuantity - variant.reservedQuantity;
 
     let unavailableReason:
       | "OUT_OF_STOCK"
       | "PRODUCT_DEACTIVATED"
+      | "VARIANT_DEACTIVATED"
       | "INSUFFICIENT_STOCK"
       | null = null;
 
     if (!product.isActive) {
       unavailableReason = "PRODUCT_DEACTIVATED";
+    } else if (!variant.isActive) {
+      unavailableReason = "VARIANT_DEACTIVATED";
     } else if (availableStock <= 0) {
       unavailableReason = "OUT_OF_STOCK";
     } else if (availableStock < item.quantity) {
@@ -199,16 +212,22 @@ export async function getCart(userId: string) {
     }
 
     const isAvailable = unavailableReason === null;
+    const priceDifference = currentUnitPrice.minus(
+      item.unitPriceAtAddition,
+    );
 
-    const priceDifference = currentUnitPrice.minus(item.unitPriceAtAddition);
-
-    const lineTotal = isAvailable ? currentUnitPrice.mul(item.quantity) : zero;
+    const lineTotal = isAvailable
+      ? currentUnitPrice.mul(item.quantity)
+      : zero;
 
     return {
       id: item.id,
       productId: product.id,
+      variantId: variant.id,
       name: product.name,
       slug: product.slug,
+      colorName: variant.colorName,
+      colorHex: variant.colorHex,
       image: product.images[0] ?? null,
       quantity: item.quantity,
       unitPriceAtAddition: item.unitPriceAtAddition,
@@ -222,11 +241,11 @@ export async function getCart(userId: string) {
     };
   });
 
-  // مجموع قیمت محصولات قابل خرید، پس از تخفیف اختصاصی
   const subtotal = items.reduce(
     (total, item) => total.plus(item.lineTotal),
     zero,
   );
+
   return {
     id: cart.id,
     items,
@@ -250,11 +269,16 @@ export async function updateCartItem(
         },
       },
       include: {
-        product: {
+        variant: {
           select: {
             isActive: true,
             stockQuantity: true,
             reservedQuantity: true,
+          },
+        },
+        product: {
+          select: {
+            isActive: true,
           },
         },
       },
@@ -264,12 +288,12 @@ export async function updateCartItem(
       throw new CartServiceError("Cart item not found", 404);
     }
 
-    if (!item.product.isActive) {
-      throw new CartServiceError("Product is unavailable", 400);
+    if (!item.product.isActive || !item.variant.isActive) {
+      throw new CartServiceError("Product variant is unavailable", 400);
     }
 
     const availableStock =
-      item.product.stockQuantity - item.product.reservedQuantity;
+      item.variant.stockQuantity - item.variant.reservedQuantity;
 
     if (quantity > availableStock) {
       throw new CartServiceError(
@@ -279,17 +303,13 @@ export async function updateCartItem(
     }
 
     return tx.cartItem.update({
-      where: {
-        id: itemId,
-      },
-      data: {
-        quantity,
-      },
+      where: { id: itemId },
+      data: { quantity },
     });
   });
 }
 
-// Remove product from cart
+// Remove item from active cart
 export async function removeCartItem(userId: string, itemId: string) {
   const item = await prisma.cartItem.findFirst({
     where: {
@@ -299,9 +319,7 @@ export async function removeCartItem(userId: string, itemId: string) {
         status: "ACTIVE",
       },
     },
-    select: {
-      id: true,
-    },
+    select: { id: true },
   });
 
   if (!item) {
@@ -309,9 +327,7 @@ export async function removeCartItem(userId: string, itemId: string) {
   }
 
   return prisma.cartItem.delete({
-    where: {
-      id: itemId,
-    },
+    where: { id: itemId },
   });
 }
 
@@ -321,9 +337,7 @@ async function getOrCreateSavedCart(userId: string) {
       userId,
       status: "SAVED",
     },
-    select: {
-      id: true,
-    },
+    select: { id: true },
   });
 
   if (existingCart) {
@@ -336,9 +350,7 @@ async function getOrCreateSavedCart(userId: string) {
         userId,
         status: "SAVED",
       },
-      select: {
-        id: true,
-      },
+      select: { id: true },
     });
   } catch (error) {
     if (
@@ -350,24 +362,23 @@ async function getOrCreateSavedCart(userId: string) {
           userId,
           status: "SAVED",
         },
-        select: {
-          id: true,
-        },
+        select: { id: true },
       });
 
-      if (cart) {
-        return cart;
-      }
+      if (cart) return cart;
     }
 
     throw error;
   }
 }
 
-export async function moveCartItemToSaved(userId: string, itemId: string) {
+// Move active cart item to saved cart
+export async function moveCartItemToSaved(
+  userId: string,
+  itemId: string,
+) {
   return prisma.$transaction(async (tx) => {
-    // 1. بررسی اینکه آیتم متعلق به سبد فعال همین کاربر باشد
-    const itemInActiveCart = await tx.cartItem.findFirst({
+    const item = await tx.cartItem.findFirst({
       where: {
         id: itemId,
         cart: {
@@ -377,48 +388,39 @@ export async function moveCartItemToSaved(userId: string, itemId: string) {
       },
       select: {
         id: true,
-        productId: true,
+        variantId: true,
       },
     });
 
-    if (!itemInActiveCart) {
+    if (!item) {
       throw new CartServiceError("Cart item not found", 404);
     }
 
-    // 2. پیدا کردن لیست خرید آینده
     const savedCart = await getOrCreateSavedCart(userId);
 
-    // 4. بررسی وجود همین محصول در لیست خرید آینده
     const existingSavedItem = await tx.cartItem.findUnique({
       where: {
-        cartId_productId: {
+        cartId_variantId: {
           cartId: savedCart.id,
-          productId: itemInActiveCart.productId,
+          variantId: item.variantId,
         },
       },
-      select: {
-        id: true,
-      },
+      select: { id: true },
     });
 
-    // 5. اگر محصول قبلاً ذخیره شده باشد،
-    // آیتم سبد فعال حذف و آیتم ذخیره‌شده حفظ می‌شود
     if (existingSavedItem) {
       await tx.cartItem.delete({
-        where: {
-          id: itemInActiveCart.id,
-        },
+        where: { id: item.id },
       });
 
       return {
-        message: "Product already exists in saved list",
+        message: "Product variant already exists in saved list",
       };
     }
 
-    // 6. انتقال همان رکورد به سبد SAVED
     const movedItem = await tx.cartItem.updateMany({
       where: {
-        id: itemInActiveCart.id,
+        id: item.id,
         cart: {
           userId,
           status: "ACTIVE",
@@ -431,18 +433,25 @@ export async function moveCartItemToSaved(userId: string, itemId: string) {
     });
 
     if (movedItem.count === 0) {
-      throw new CartServiceError("Cart item has already been moved", 409);
+      throw new CartServiceError(
+        "Cart item has already been moved",
+        409,
+      );
     }
 
     return {
-      message: "Product moved to saved list successfully",
+      message: "Product variant moved to saved list successfully",
     };
   });
 }
 
-export async function moveSavedItemToCart(userId: string, itemId: string) {
+// Move saved variant to active cart
+export async function moveSavedItemToCart(
+  userId: string,
+  itemId: string,
+) {
   return prisma.$transaction(async (tx) => {
-    const itemInSavedCart = await tx.cartItem.findFirst({
+    const savedItem = await tx.cartItem.findFirst({
       where: {
         id: itemId,
         cart: {
@@ -452,33 +461,44 @@ export async function moveSavedItemToCart(userId: string, itemId: string) {
       },
       select: {
         id: true,
-        productId: true,
+        variantId: true,
       },
     });
 
-    if (!itemInSavedCart) {
+    if (!savedItem) {
       throw new CartServiceError("Saved item not found", 404);
     }
 
-    const product = await tx.product.findUnique({
-      where: { id: itemInSavedCart.productId },
+    const variant = await tx.productVariant.findUnique({
+      where: { id: savedItem.variantId },
       select: {
+        id: true,
         isActive: true,
         stockQuantity: true,
         reservedQuantity: true,
-        price: true,
-        discountPercent: true,
+        product: {
+          select: {
+            isActive: true,
+            price: true,
+            discountPercent: true,
+          },
+        },
       },
     });
 
-    if (!product || !product.isActive) {
-      throw new CartServiceError("Product is unavailable", 400);
+    if (
+      !variant ||
+      !variant.isActive ||
+      !variant.product.isActive
+    ) {
+      throw new CartServiceError("Product variant is unavailable", 400);
     }
 
-    const availableStock = product.stockQuantity - product.reservedQuantity;
+    const availableStock =
+      variant.stockQuantity - variant.reservedQuantity;
 
     if (availableStock < 1) {
-      throw new CartServiceError("Product is out of stock", 400);
+      throw new CartServiceError("Selected color is out of stock", 400);
     }
 
     let activeCart = await tx.cart.findFirst({
@@ -501,9 +521,9 @@ export async function moveSavedItemToCart(userId: string, itemId: string) {
 
     const existingActiveItem = await tx.cartItem.findUnique({
       where: {
-        cartId_productId: {
+        cartId_variantId: {
           cartId: activeCart.id,
-          productId: itemInSavedCart.productId,
+          variantId: variant.id,
         },
       },
       select: {
@@ -536,35 +556,39 @@ export async function moveSavedItemToCart(userId: string, itemId: string) {
       }
 
       await tx.cartItem.delete({
-        where: { id: itemInSavedCart.id },
+        where: { id: savedItem.id },
       });
 
       return {
-        message: "Product quantity increased and removed from saved list",
+        message: "Product variant quantity increased and removed from saved list",
       };
     }
 
-    const currentDiscountedPrice = product.price
-      .mul(new Prisma.Decimal(100).sub(product.discountPercent))
-      .div(100)
-      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    const currentPrice = calculateSellingPrice(
+      variant.product.price,
+      variant.product.discountPercent,
+    );
 
     await tx.cartItem.update({
-      where: { id: itemInSavedCart.id },
+      where: { id: savedItem.id },
       data: {
         cartId: activeCart.id,
         quantity: 1,
-        unitPriceAtAddition: currentDiscountedPrice,
+        unitPriceAtAddition: currentPrice,
       },
     });
 
     return {
-      message: "Product moved to active cart successfully",
+      message: "Product variant moved to active cart successfully",
     };
   });
 }
 
-export async function removeSavedItem(userId: string, itemId: string) {
+// Remove item from saved cart
+export async function removeSavedItem(
+  userId: string,
+  itemId: string,
+) {
   const result = await prisma.cartItem.deleteMany({
     where: {
       id: itemId,
@@ -580,10 +604,11 @@ export async function removeSavedItem(userId: string, itemId: string) {
   }
 
   return {
-    message: "Product removed from saved list successfully",
+    message: "Product variant removed from saved list successfully",
   };
 }
 
+// Get saved cart
 export async function getSavedCart(userId: string) {
   const savedCart = await prisma.cart.findFirst({
     where: {
@@ -596,9 +621,32 @@ export async function getSavedCart(userId: string) {
         select: {
           id: true,
           productId: true,
+          variantId: true,
+          variant: {
+            select: {
+              colorName: true,
+              colorHex: true,
+              isActive: true,
+            },
+          },
           product: {
             select: {
               name: true,
+              slug: true,
+              isActive: true,
+              images: {
+                orderBy: [
+                  { isPrimary: "desc" },
+                  { sortOrder: "asc" },
+                  { createdAt: "asc" },
+                  { id: "asc" },
+                ],
+                take: 1,
+                select: {
+                  id: true,
+                  url: true,
+                },
+              },
             },
           },
         },

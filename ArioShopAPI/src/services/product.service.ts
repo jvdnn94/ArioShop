@@ -221,7 +221,6 @@ const publicProductSelect = {
 //   };
 // }
 
-
 export async function getProducts(query: GetProductsQuery) {
   const {
     search,
@@ -318,7 +317,13 @@ export async function getProducts(query: GetProductsQuery) {
   if (inStock === true) {
     conditions.push(
       Prisma.sql`
-        (p."stockQuantity" - p."reservedQuantity") > 0
+        EXISTS (
+          SELECT 1
+          FROM "ProductVariant" v
+          WHERE v."productId" = p."id"
+            AND v."isActive" = true
+            AND v."stockQuantity" > v."reservedQuantity"
+        )
       `,
     );
   }
@@ -326,7 +331,13 @@ export async function getProducts(query: GetProductsQuery) {
   if (inStock === false) {
     conditions.push(
       Prisma.sql`
-        (p."stockQuantity" - p."reservedQuantity") <= 0
+        NOT EXISTS (
+          SELECT 1
+          FROM "ProductVariant" v
+          WHERE v."productId" = p."id"
+            AND v."isActive" = true
+            AND v."stockQuantity" > v."reservedQuantity"
+        )
       `,
     );
   }
@@ -340,9 +351,7 @@ export async function getProducts(query: GetProductsQuery) {
   }
 
   if (minRating !== undefined) {
-    conditions.push(
-      Prisma.sql`r."averageRating" >= ${minRating}`,
-    );
+    conditions.push(Prisma.sql`r."averageRating" >= ${minRating}`);
   }
 
   let orderBy: Prisma.Sql;
@@ -385,7 +394,6 @@ export async function getProducts(query: GetProductsQuery) {
       discountPercent: Prisma.Decimal;
       brand: string;
       stockQuantity: number;
-      reservedQuantity: number;
       createdAt: Date;
       averageRating: number | null;
       ratingCount: number;
@@ -402,8 +410,9 @@ export async function getProducts(query: GetProductsQuery) {
       p."price",
       p."discountPercent",
       p."brand",
-      p."stockQuantity",
-      p."reservedQuantity",
+
+      COALESCE(variant_stock."availableStock", 0)::int AS "stockQuantity",
+
       p."createdAt",
 
       r."averageRating",
@@ -414,6 +423,15 @@ export async function getProducts(query: GetProductsQuery) {
       primary_image."altText" AS "primaryImageAltText"
 
     FROM "Product" p
+
+    LEFT JOIN (
+      SELECT
+        "productId",
+        SUM("stockQuantity" - "reservedQuantity") AS "availableStock"
+      FROM "ProductVariant"
+      WHERE "isActive" = true
+      GROUP BY "productId"
+    ) variant_stock ON p."id" = variant_stock."productId"
 
     LEFT JOIN (
       SELECT
@@ -470,7 +488,6 @@ export async function getProducts(query: GetProductsQuery) {
     products: products.map(
       ({
         stockQuantity,
-        reservedQuantity,
         primaryImageId,
         primaryImageUrl,
         primaryImageAltText,
@@ -479,10 +496,11 @@ export async function getProducts(query: GetProductsQuery) {
         ...product,
 
         effectivePrice:
-          Number(product.price) *
-          (1 - Number(product.discountPercent) / 100),
+          Number(product.price) * (1 - Number(product.discountPercent) / 100),
 
-        inStock: stockQuantity - reservedQuantity > 0,
+        stockQuantity,
+
+        inStock: stockQuantity > 0,
 
         averageRating: product.averageRating,
         ratingCount: product.ratingCount,
@@ -537,6 +555,22 @@ export async function getProductBySlug(slug: string) {
         },
         orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
       },
+
+      variants: {
+        where: {
+          isActive: true,
+        },
+        select: {
+          id: true,
+          colorName: true,
+          colorHex: true,
+          stockQuantity: true,
+          reservedQuantity: true,
+          sortOrder: true,
+          isActive: true,
+        },
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      },
     },
   });
 
@@ -554,6 +588,10 @@ export async function getProductBySlug(slug: string) {
     throw error;
   }
 
+  if (product.variants.length === 0) {
+    throw new ProductServiceError("Product has no active variants", 409);
+  }
+
   const ratingSummary = await prisma.rating.aggregate({
     where: {
       productId: product.id,
@@ -566,7 +604,32 @@ export async function getProductBySlug(slug: string) {
     },
   });
 
-  const { stockQuantity, reservedQuantity, ...publicProduct } = product;
+  const {
+    stockQuantity: _legacyStockQuantity,
+    reservedQuantity: _legacyReservedQuantity,
+    variants,
+    ...publicProduct
+  } = product;
+
+  const formattedVariants = variants.map((variant) => {
+    const availableStock = variant.stockQuantity - variant.reservedQuantity;
+
+    return {
+      id: variant.id,
+      colorName: variant.colorName,
+      colorHex: variant.colorHex,
+      sortOrder: variant.sortOrder,
+      stockQuantity: variant.stockQuantity,
+      reservedQuantity: variant.reservedQuantity,
+      availableStock,
+      inStock: availableStock > 0,
+    };
+  });
+
+  const totalAvailableStock = formattedVariants.reduce(
+    (total, variant) => total + variant.availableStock,
+    0,
+  );
 
   return {
     ...publicProduct,
@@ -575,7 +638,12 @@ export async function getProductBySlug(slug: string) {
       Number(publicProduct.price) *
       (1 - Number(publicProduct.discountPercent) / 100),
 
-    inStock: stockQuantity - reservedQuantity > 0,
+    stockQuantity: totalAvailableStock,
+    inStock: totalAvailableStock > 0,
+
+    variants: formattedVariants,
+
+    defaultVariantId: formattedVariants[0].id,
 
     averageRating: ratingSummary._avg.value
       ? Number(ratingSummary._avg.value.toFixed(2))
@@ -584,6 +652,7 @@ export async function getProductBySlug(slug: string) {
     ratingCount: ratingSummary._count._all,
   };
 }
+
 // Create product
 
 export async function createProduct(
@@ -591,8 +660,8 @@ export async function createProduct(
   createdById: string,
 ) {
   const images = data.images ?? [];
+  const variants = data.variants;
 
-  // Image IDs are not valid when creating a new product.
   if (images.some((image) => image.id !== undefined)) {
     throw new ProductServiceError(
       "Image IDs cannot be provided when creating a product",
@@ -600,7 +669,6 @@ export async function createProduct(
     );
   }
 
-  // Verify uploaded files through ImageKit.
   const verifiedImages = await Promise.all(
     images.map(async (image) => {
       if (!image.fileId) {
@@ -626,7 +694,6 @@ export async function createProduct(
     }),
   );
 
-  // If no image is explicitly primary, make the first one primary.
   if (
     verifiedImages.length > 0 &&
     !verifiedImages.some((image) => image.isPrimary)
@@ -663,11 +730,31 @@ export async function createProduct(
           price: data.price,
           discountPercent: data.discountPercent,
           brand: data.brand,
-          stockQuantity: data.stockQuantity,
+
+          // Inventory is managed exclusively through variants.
+          stockQuantity: 0,
+          reservedQuantity: 0,
+
           categoryId: data.categoryId,
           isActive: data.isActive,
         },
       });
+
+      const createdVariants = await Promise.all(
+        variants.map((variant) =>
+          tx.productVariant.create({
+            data: {
+              productId: product.id,
+              colorName: variant.colorName,
+              colorHex: variant.colorHex ?? null,
+              stockQuantity: variant.stockQuantity,
+              reservedQuantity: 0,
+              sortOrder: variant.sortOrder,
+              isActive: true,
+            },
+          }),
+        ),
+      );
 
       if (verifiedImages.length > 0) {
         await tx.productImage.createMany({
@@ -678,17 +765,22 @@ export async function createProduct(
         });
       }
 
-      if (data.stockQuantity > 0) {
-        await tx.inventoryMovement.create({
-          data: {
-            productId: product.id,
-            type: InventoryMovementType.RESTOCK,
-            quantity: data.stockQuantity,
-            stockBefore: 0,
-            stockAfter: data.stockQuantity,
-            description: "Initial product stock",
-            createdById,
-          },
+      const movements = createdVariants
+        .filter((variant) => variant.stockQuantity > 0)
+        .map((variant) => ({
+          productId: product.id,
+          variantId: variant.id,
+          type: InventoryMovementType.RESTOCK,
+          quantity: variant.stockQuantity,
+          stockBefore: 0,
+          stockAfter: variant.stockQuantity,
+          description: `Initial stock for variant: ${variant.colorName}`,
+          createdById,
+        }));
+
+      if (movements.length > 0) {
+        await tx.inventoryMovement.createMany({
+          data: movements,
         });
       }
 
@@ -697,6 +789,11 @@ export async function createProduct(
           id: product.id,
         },
         include: {
+          variants: {
+            orderBy: {
+              sortOrder: "asc",
+            },
+          },
           images: {
             orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
           },
@@ -732,14 +829,14 @@ export async function updateProduct(
   productId: string,
   data: UpdateProductInput,
 ) {
-  const { images: _images, ...productData } = data;
-  const images = data.images;
+  const { images, variants, ...productData } = data;
 
   try {
     const existingProduct = await prisma.product.findUnique({
       where: { id: productId },
       include: {
         images: true,
+        variants: true,
       },
     });
 
@@ -765,13 +862,116 @@ export async function updateProduct(
       }
     }
 
-    // If images is omitted, leave existing images unchanged.
+    // ===============================
+    // Validate variants
+    // ===============================
+
+    const existingVariantsById = new Map(
+      existingProduct.variants.map((variant) => [variant.id, variant]),
+    );
+
+    if (variants !== undefined) {
+      const submittedIds = new Set(
+        variants
+          .map((variant) => variant.id)
+          .filter((id): id is string => id !== undefined),
+      );
+
+      // Every submitted variant ID must belong to this product.
+      for (const id of submittedIds) {
+        if (!existingVariantsById.has(id)) {
+          throw new ProductServiceError(
+            "A variant does not belong to this product",
+            400,
+          );
+        }
+      }
+
+      // Existing variants cannot have their stock changed here.
+      for (const variant of variants) {
+        if (variant.id !== undefined && variant.stockQuantity !== undefined) {
+          throw new ProductServiceError(
+            "Existing variant stock must be changed through inventory management",
+            400,
+          );
+        }
+
+        // New variants must provide their initial stock.
+        if (variant.id === undefined && variant.stockQuantity === undefined) {
+          throw new ProductServiceError(
+            "Initial stock quantity is required for new variants",
+            400,
+          );
+        }
+
+        const existingVariant = variant.id
+          ? existingVariantsById.get(variant.id)
+          : undefined;
+
+        // A variant with active reservations cannot be deactivated.
+        if (
+          existingVariant &&
+          variant.isActive === false &&
+          existingVariant.isActive &&
+          existingVariant.reservedQuantity > 0
+        ) {
+          throw new ProductServiceError(
+            `Variant "${existingVariant.colorName}" has reserved stock and cannot be deactivated`,
+            409,
+          );
+        }
+      }
+
+      // Validate names against all existing variants,
+      // including variants not included in this request.
+      const finalVariantNames = existingProduct.variants.map(
+        (existingVariant) => {
+          const submittedVariant = variants.find(
+            (variant) => variant.id === existingVariant.id,
+          );
+
+          return (
+            submittedVariant?.colorName ?? existingVariant.colorName
+          ).toLowerCase();
+        },
+      );
+
+      for (const variant of variants) {
+        if (variant.id === undefined) {
+          finalVariantNames.push(variant.colorName.toLowerCase());
+        }
+      }
+
+      if (new Set(finalVariantNames).size !== finalVariantNames.length) {
+        throw new ProductServiceError(
+          "A variant with this name already exists",
+          409,
+        );
+      }
+    }
+
+    // ===============================
+    // Prepare images
+    // ===============================
+
+    let verifiedImages:
+      | {
+          id?: string;
+          fileId: string;
+          url: string;
+          altText: string | null;
+          isPrimary: boolean;
+          sortOrder: number;
+        }[]
+      | undefined;
+
+    let filesToDelete: string[] = [];
+
     if (images !== undefined) {
       const existingImagesById = new Map(
         existingProduct.images.map((image) => [image.id, image]),
       );
 
-      // Ensure every supplied image ID belongs to this product.
       for (const image of images) {
         if (image.id && !existingImagesById.has(image.id)) {
           throw new ProductServiceError(
@@ -781,7 +981,7 @@ export async function updateProduct(
         }
       }
 
-      const verifiedImages = await Promise.all(
+      verifiedImages = await Promise.all(
         images.map(async (image, index) => {
           const existingImage = image.id
             ? existingImagesById.get(image.id)
@@ -862,23 +1062,74 @@ export async function updateProduct(
         })
         .filter((image) => image !== undefined);
 
-      const filesToDelete = [...removedImages, ...replacedImages].map(
+      filesToDelete = [...removedImages, ...replacedImages].map(
         (image) => image.fileId,
       );
+    }
 
-      const { images: _images, ...productData } = data;
+    // ===============================
+    // Database transaction
+    // ===============================
 
-      const updatedProduct = await prisma.$transaction(async (tx) => {
+    const updatedProduct = await prisma.$transaction(async (tx) => {
+      // Update product information.
+      if (Object.keys(productData).length > 0) {
         await tx.product.update({
           where: { id: productId },
           data: productData as Prisma.ProductUncheckedUpdateInput,
         });
+      }
+
+      // Manage variants.
+      if (variants !== undefined) {
+        for (const variant of variants) {
+          if (variant.id) {
+            const updateData: Prisma.ProductVariantUncheckedUpdateInput = {
+              colorName: variant.colorName,
+              sortOrder: variant.sortOrder,
+            };
+
+            if (variant.colorHex !== undefined) {
+              updateData.colorHex = variant.colorHex;
+            }
+
+            if (variant.isActive !== undefined) {
+              updateData.isActive = variant.isActive;
+            }
+
+            await tx.productVariant.update({
+              where: {
+                id: variant.id,
+              },
+              data: updateData,
+            });
+          } else {
+            await tx.productVariant.create({
+              data: {
+                productId,
+                colorName: variant.colorName,
+                colorHex: variant.colorHex ?? null,
+                stockQuantity: variant.stockQuantity!,
+                reservedQuantity: 0,
+                sortOrder: variant.sortOrder,
+                isActive: variant.isActive ?? true,
+              },
+            });
+          }
+        }
+      }
+
+      // Manage images only when supplied.
+      if (verifiedImages !== undefined) {
+        const retainedImageIds = verifiedImages
+          .map((image) => image.id)
+          .filter((id): id is string => id !== undefined);
 
         await tx.productImage.deleteMany({
           where: {
             productId,
             id: {
-              notIn: [...retainedImageIds],
+              notIn: retainedImageIds,
             },
           },
         });
@@ -894,7 +1145,9 @@ export async function updateProduct(
 
           if (image.id) {
             await tx.productImage.update({
-              where: { id: image.id },
+              where: {
+                id: image.id,
+              },
               data: imageData,
             });
           } else {
@@ -906,39 +1159,31 @@ export async function updateProduct(
             });
           }
         }
-
-        return tx.product.findUniqueOrThrow({
-          where: { id: productId },
-          include: {
-            images: {
-              orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
-            },
-          },
-        });
-      });
-
-      // Delete removed/replaced files only after DB transaction succeeds.
-      for (const fileId of filesToDelete) {
-        try {
-          await getImageKitClient().files.delete(fileId);
-        } catch (error) {
-          console.error(`Failed to delete ImageKit file ${fileId}:`, error);
-        }
       }
 
-      return updatedProduct;
+      return tx.product.findUniqueOrThrow({
+        where: { id: productId },
+        include: {
+          images: {
+            orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
+          },
+          variants: {
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+          },
+        },
+      });
+    });
+
+    // Delete removed/replaced ImageKit files only after DB commit.
+    for (const fileId of filesToDelete) {
+      try {
+        await getImageKitClient().files.delete(fileId);
+      } catch (error) {
+        console.error(`Failed to delete ImageKit file ${fileId}:`, error);
+      }
     }
 
-    // No images field: update product fields only.
-    return await prisma.product.update({
-      where: { id: productId },
-      data: productData as Prisma.ProductUncheckedUpdateInput,
-      include: {
-        images: {
-          orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
-        },
-      },
-    });
+    return updatedProduct;
   } catch (error: unknown) {
     if (error instanceof CategoryVisibilityError) {
       throw new ProductServiceError(error.message, error.statusCode);
@@ -953,7 +1198,7 @@ export async function updateProduct(
       error.code === "P2002"
     ) {
       throw new ProductServiceError(
-        "A product with this slug already exists",
+        "A product, slug or variant with these details already exists",
         409,
       );
     }
@@ -962,7 +1207,7 @@ export async function updateProduct(
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2025"
     ) {
-      throw new ProductServiceError("Product not found", 404);
+      throw new ProductServiceError("Product or related record not found", 404);
     }
 
     throw error;

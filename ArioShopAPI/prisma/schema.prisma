@@ -97,12 +97,13 @@ model User {
   comments           Comment[]
   ratings            Rating[]
   carts              Cart[]
+  wishlistItems WishlistItem[]
   orders             Order[]
   couponUsages       CouponUsage[]
   inventoryMovements InventoryMovement[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
   refreshTokens RefreshToken[]
 
   @@index([role])
@@ -114,24 +115,24 @@ model User {
 // ==========================================
 
 model RefreshToken {
-  id                String   @id @default(cuid())
-  userId            String
-  familyId          String
-  tokenHash         String   @unique
+  id        String @id @default(cuid())
+  userId    String
+  familyId  String
+  tokenHash String @unique
 
-  expiresAt         DateTime
-  usedAt            DateTime?
-  revokedAt         DateTime?
-  familyExpiresAt   DateTime
+  expiresAt       DateTime
+  usedAt          DateTime?
+  revokedAt       DateTime?
+  familyExpiresAt DateTime
 
-  replacedByTokenId String?  @unique
+  replacedByTokenId String?       @unique
   replacedBy        RefreshToken? @relation("TokenRotation", fields: [replacedByTokenId], references: [id])
   previousToken     RefreshToken? @relation("TokenRotation")
 
-  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([userId, familyId])
   @@index([expiresAt])
@@ -174,12 +175,51 @@ model Category {
   parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
   children Category[] @relation("CategoryHierarchy")
   products Product[]
+  banners  Banner[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([parentId])
   @@index([isActive])
+}
+
+// ==========================================
+// BANNER
+// ==========================================
+
+model Banner {
+  id String @id @default(cuid())
+
+  title       String?
+  description String?
+
+  desktopImageUrl    String
+  desktopImageFileId String
+
+  mobileImageUrl    String?
+  mobileImageFileId String?
+
+  altText    String?
+  buttonText String?
+  link       String?
+
+  placement String
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  startAt DateTime?
+  endAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([placement, isActive, sortOrder])
+  @@index([categoryId])
+  @@index([startAt, endAt])
 }
 
 // ==========================================
@@ -191,8 +231,9 @@ model Product {
   name             String
   slug             String  @unique
   description      String  @db.Text
-  costPrice Decimal @default(0) @db.Decimal(12, 2)
+  costPrice        Decimal @default(0) @db.Decimal(12, 2)
   price            Decimal @db.Decimal(12, 2)
+  variants ProductVariant[]
   discountPercent  Decimal @default(0) @db.Decimal(5, 2)
   brand            String
   stockQuantity    Int     @default(0)
@@ -205,6 +246,7 @@ model Product {
 
   comments           Comment[]
   ratings            Rating[]
+  wishlistItems WishlistItem[]
   cartItems          CartItem[]
   orderItems         OrderItem[]
   inventoryMovements InventoryMovement[]
@@ -217,6 +259,29 @@ model Product {
   @@index([brand])
   @@index([isActive])
   @@index([categoryId, brand])
+}
+
+model ProductVariant {
+  id              String  @id @default(cuid())
+  productId       String
+  colorName       String
+  colorHex        String?
+  stockQuantity   Int     @default(0)
+  reservedQuantity Int    @default(0)
+  sortOrder       Int     @default(0)
+  isActive        Boolean @default(true)
+
+  product          Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems        CartItem[]
+  
+  orderItems       OrderItem[]
+  inventoryMovements InventoryMovement[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([productId, sortOrder])
+  @@unique([productId, colorName])
 }
 
 // ==========================================
@@ -240,6 +305,44 @@ model ProductImage {
   updatedAt DateTime @updatedAt
 
   @@index([productId, sortOrder])
+}
+
+// ==========================================
+//IMAGE CLEANUP
+//
+
+model ImageKitCleanupTask {
+  id     String @id @default(cuid())
+  fileId String @unique
+
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+
+  lastError   String?   @db.Text
+  processedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([processedAt, nextAttemptAt])
+}
+
+// ==========================================
+// WISHLISTITEM
+// ==========================================
+
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([userId, createdAt])
+  @@index([productId])
 }
 
 // ==========================================
@@ -318,8 +421,11 @@ model CartItem {
   id        String @id @default(cuid())
   cartId    String
   productId String
-  quantity  Int
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
 
+  quantity  Int
+  
   unitPriceAtAddition Decimal @db.Decimal(12, 2)
 
   cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
@@ -328,7 +434,7 @@ model CartItem {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([cartId, productId])
+  @@unique([cartId, variantId])
   @@index([productId])
 }
 
@@ -366,7 +472,7 @@ model Order {
   shippedAt        DateTime?
   deliveredAt      DateTime?
   paymentExpiresAt DateTime?
-  paidAt DateTime?
+  paidAt           DateTime?
 
   // Shipping information
   shippingCarrier String?
@@ -377,11 +483,11 @@ model Order {
   cancelledAt        DateTime?
   cancelledBy        CancellationActor?
 
-  user   User    @relation(fields: [userId], references: [id], onDelete: Restrict)
-  cart   Cart?   @relation(fields: [cartId], references: [id], onDelete: Restrict)
-  coupon Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
-  couponDiscountPercent Decimal? @db.Decimal(5, 2)
-  couponMinOrderAmount  Decimal? @db.Decimal(12, 2)
+  user                    User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  cart                    Cart?    @relation(fields: [cartId], references: [id], onDelete: Restrict)
+  coupon                  Coupon?  @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  couponDiscountPercent   Decimal? @db.Decimal(5, 2)
+  couponMinOrderAmount    Decimal? @db.Decimal(12, 2)
   couponMaxDiscountAmount Decimal? @db.Decimal(12, 2)
 
   items       OrderItem[]
@@ -410,6 +516,12 @@ model OrderItem {
   productName String
   productSlug String
 
+  variantId       String
+  variant         ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  colorName       String
+  colorHex        String?
+
   // Quantity information
   quantity          Int
   cancelledQuantity Int @default(0)
@@ -420,7 +532,7 @@ model OrderItem {
   itemCancelledBy        CancellationActor?
 
   // Price snapshots
-  costPrice Decimal @default(0) @db.Decimal(12, 2)
+  costPrice              Decimal @default(0) @db.Decimal(12, 2)
   originalUnitPrice      Decimal @db.Decimal(12, 2)
   productDiscountPercent Decimal @db.Decimal(5, 2)
   productDiscountAmount  Decimal @db.Decimal(12, 2)
@@ -435,7 +547,7 @@ model OrderItem {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([orderId, productId])
+  @@unique([orderId, variantId])
   @@index([orderId])
   @@index([productId])
 }
@@ -445,24 +557,24 @@ model OrderItem {
 // ==========================================
 
 model Coupon {
-  id                 String   @id @default(cuid())
-  code               String   @unique
-  discountPercent    Decimal  @db.Decimal(5, 2)
+  id              String  @id @default(cuid())
+  code            String  @unique
+  discountPercent Decimal @db.Decimal(5, 2)
 
-  minOrderAmount     Decimal  @default(0) @db.Decimal(12, 2)
-  maxDiscountAmount  Decimal? @db.Decimal(12, 2)
+  minOrderAmount    Decimal  @default(0) @db.Decimal(12, 2)
+  maxDiscountAmount Decimal? @db.Decimal(12, 2)
 
-  usageLimit         Int?
-  usedCount          Int      @default(0)
+  usageLimit Int?
+  usedCount  Int  @default(0)
 
   validityDays Int
   startsAt     DateTime
   expiresAt    DateTime
   isActive     Boolean  @default(true)
 
-  carts   Cart[]
-  orders  Order[]
-  usages  CouponUsage[]
+  carts  Cart[]
+  orders Order[]
+  usages CouponUsage[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -473,7 +585,6 @@ model Coupon {
 // ==========================================
 // COUPON USAGE
 // ==========================================
-
 
 model CouponUsage {
   id       String @id @default(cuid())
@@ -488,8 +599,8 @@ model CouponUsage {
   order  Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   usedAt    DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   @@index([couponId, status])
   @@index([userId, couponId])
@@ -527,6 +638,10 @@ model Payment {
 model InventoryMovement {
   id        String                @id @default(cuid())
   productId String
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  
   type      InventoryMovementType
 
   // Signed stock change: positive for increases, negative for decreases.
@@ -548,6 +663,7 @@ model InventoryMovement {
 
   @@index([productId, createdAt])
   @@index([type])
+  @@index([variantId])
   @@index([orderItemId])
   @@index([createdById])
 }

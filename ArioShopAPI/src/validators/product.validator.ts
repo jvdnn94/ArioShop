@@ -16,12 +16,9 @@ export const productImageSchema = z
 
     sortOrder: z.number().int().min(0).optional(),
   })
-  .refine(
-    (image) => image.id !== undefined || image.fileId !== undefined,
-    {
-      message: "Either image ID or ImageKit file ID is required",
-    },
-  );
+  .refine((image) => image.id !== undefined || image.fileId !== undefined, {
+    message: "Either image ID or ImageKit file ID is required",
+  });
 
 export const productImagesSchema = z
   .array(productImageSchema)
@@ -61,6 +58,74 @@ export const productImagesSchema = z
     }
   });
 
+// ===============================
+// Product variants
+// ===============================
+
+// ===============================
+// Product variants
+// ===============================
+
+export const productVariantSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+
+  colorName: z
+    .string()
+    .trim()
+    .min(1, "Variant name is required")
+    .max(50, "Variant name must not exceed 50 characters"),
+
+  colorHex: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/, "Invalid color hex code")
+    .nullable()
+    .optional(),
+
+  stockQuantity: z
+    .number()
+    .int("Stock quantity must be an integer")
+    .min(0, "Stock quantity cannot be negative")
+    .optional(),
+
+  sortOrder: z.number().int().min(0).default(0),
+
+  isActive: z.boolean().optional(),
+});
+
+export const productVariantsSchema = z
+  .array(productVariantSchema)
+  .min(1, "At least one product variant is required")
+  .max(30, "A product cannot have more than 30 variants")
+  .superRefine((variants, ctx) => {
+    const names = variants.map((variant) => variant.colorName.toLowerCase());
+
+    if (new Set(names).size !== names.length) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Duplicate variant names are not allowed",
+      });
+    }
+
+    const sortOrders = variants.map((variant) => variant.sortOrder);
+
+    if (new Set(sortOrders).size !== sortOrders.length) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Variant sort orders must be unique",
+      });
+    }
+
+    const ids = variants
+      .map((variant) => variant.id)
+      .filter((id): id is string => id !== undefined);
+
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Duplicate variant IDs are not allowed",
+      });
+    }
+  });
 
 // ===============================
 // Create product
@@ -86,22 +151,16 @@ export const createProductSchema = z.object({
   description: z
     .string()
     .trim()
-    .min(10, "Description must be at least 10 characters"),
+    .min(10, "Product description must be at least 10 characters"),
 
   price: z
     .string()
-    .regex(
-      /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/,
-      "Price must be a valid amount with up to 2 decimal places",
-    )
+    .regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/, "Invalid price")
     .refine((value) => Number(value) > 0, "Price must be greater than zero"),
 
   costPrice: z
     .string()
-    .regex(
-      /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/,
-      "Cost price must be a valid amount with up to 2 decimal places",
-    )
+    .regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/, "Invalid cost price")
     .refine(
       (value) => Number(value) > 0,
       "Cost price must be greater than zero",
@@ -109,10 +168,7 @@ export const createProductSchema = z.object({
 
   discountPercent: z
     .string()
-    .regex(
-      /^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/,
-      "Discount must be a valid percentage with up to 2 decimal places",
-    )
+    .regex(/^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/, "Invalid discount")
     .refine((value) => Number(value) <= 100, "Discount cannot exceed 100")
     .default("0.00"),
 
@@ -122,12 +178,10 @@ export const createProductSchema = z.object({
     .min(1, "Brand is required")
     .max(100, "Brand must not exceed 100 characters"),
 
-  stockQuantity: z
-    .number()
-    .int("Stock quantity must be an integer")
-    .min(0, "Stock quantity cannot be negative"),
+  variants: productVariantsSchema,
 
   categoryId: z.string().min(1, "Category is required"),
+
   images: productImagesSchema.optional(),
 
   isActive: z.boolean().default(true),
@@ -140,9 +194,6 @@ export type CreateProductInput = z.infer<typeof createProductSchema>;
 // ===============================
 
 export const updateProductSchema = createProductSchema
-  .omit({
-    stockQuantity: true,
-  })
   .partial()
   .refine(
     (data) => Object.keys(data).length > 0,
@@ -168,29 +219,22 @@ const priceQuerySchema = z
 
 export const getProductsQuerySchema = z
   .object({
-    // Search
     search: z.string().trim().min(1).max(100).optional(),
 
-    // Category
     categoryId: z.string().trim().min(1).optional(),
 
-    // Price range
     minPrice: priceQuerySchema.optional(),
     maxPrice: priceQuerySchema.optional(),
 
-    // Filters
     inStock: queryBooleanSchema.optional(),
     onSale: queryBooleanSchema.optional(),
 
-    // Rating
     minRating: z.coerce.number().min(1).max(5).optional(),
 
-    // Sorting
     sortBy: z.enum(["newest", "price", "sales", "rating"]).default("newest"),
 
     sortOrder: z.enum(["asc", "desc"]).default("desc"),
 
-    // Pagination
     page: z.coerce.number().int().min(1).default(1),
 
     limit: z.coerce.number().int().min(1).max(100).default(20),

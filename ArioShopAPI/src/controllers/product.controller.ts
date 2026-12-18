@@ -9,15 +9,31 @@ import {
   getProducts,
   getProductBySlug,
 } from "../services/product.service";
-
-
 import type {
   CreateProductInput,
   GetProductsQuery,
   UpdateProductInput,
 } from "../validators/product.validator";
 
+// Parse multipart/form-data fields
+function parseProductBody(
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  const parsedBody = { ...body };
+
+  if (typeof parsedBody.variants === "string") {
+    try {
+      parsedBody.variants = JSON.parse(parsedBody.variants);
+    } catch {
+      throw new Error("Invalid variants JSON format");
+    }
+  }
+
+  return parsedBody;
+}
+
 // Create product
+
 export async function createProductController(
   req: Request,
   res: Response,
@@ -51,7 +67,6 @@ export async function createProductController(
   }
 }
 
-// Update product
 export async function updateProductController(
   req: Request,
   res: Response,
@@ -66,7 +81,6 @@ export async function updateProductController(
       });
       return;
     }
-
     const data = req.body as UpdateProductInput;
 
     const product = await updateProduct(productId, data);
@@ -86,6 +100,8 @@ export async function updateProductController(
     next(error);
   }
 }
+
+// Update product
 
 // Deactivate product
 export async function deactivateProductController(

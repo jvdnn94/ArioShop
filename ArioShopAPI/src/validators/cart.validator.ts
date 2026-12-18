@@ -1,8 +1,7 @@
-
-import { z } from 'zod';
+import { z } from "zod";
 
 export const addCartItemSchema = z.object({
-  productId: z.string().min(1, 'Product ID is required'),
+  variantId: z.string().trim().min(1, "Variant ID is required"),
   quantity: z.number().int().positive().max(99),
 });
 

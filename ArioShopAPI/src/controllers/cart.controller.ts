@@ -6,7 +6,6 @@ import {
   updateCartItem,
   removeCartItem,
   CartServiceError,
-
   moveCartItemToSaved,
   moveSavedItemToCart,
   removeSavedItem,
@@ -59,12 +58,12 @@ export async function addCartItemController(
       return;
     }
 
-    const { productId, quantity } = req.body as {
-      productId: string;
+    const { variantId, quantity } = req.body as {
+      variantId: string;
       quantity: number;
     };
 
-    const item = await addCartItem(req.user.id, productId, quantity);
+    const item = await addCartItem(req.user.id, variantId, quantity);
 
     res.status(201).json({
       message: "Product added to cart successfully",
@@ -167,7 +166,6 @@ export async function removeCartItemController(
   }
 }
 
-
 export async function saveCartItem(
   req: Request,
   res: Response,
@@ -190,10 +188,7 @@ export async function saveCartItem(
       return;
     }
 
-    const result = await moveCartItemToSaved(
-      req.user.id,
-      itemId,
-    );
+    const result = await moveCartItemToSaved(req.user.id, itemId);
 
     res.status(200).json(result);
   } catch (error: unknown) {
@@ -230,10 +225,7 @@ export async function moveSavedItem(
       return;
     }
 
-    const result = await moveSavedItemToCart(
-      req.user.id,
-      itemId,
-    );
+    const result = await moveSavedItemToCart(req.user.id, itemId);
 
     res.status(200).json(result);
   } catch (error: unknown) {
@@ -270,10 +262,7 @@ export async function deleteSavedItem(
       return;
     }
 
-    const result = await removeSavedItem(
-      req.user.id,
-      itemId,
-    );
+    const result = await removeSavedItem(req.user.id, itemId);
 
     res.status(200).json(result);
   } catch (error: unknown) {

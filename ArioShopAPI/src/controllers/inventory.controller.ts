@@ -1,3 +1,4 @@
+
 import type {
   Request,
   Response,
@@ -15,35 +16,31 @@ import type {
   InventoryHistoryQuery,
 } from '../validators/inventory.validator';
 
-// Update product inventory
+// Update variant inventory
 export async function updateInventoryController(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    // Check authenticated user
     if (!req.user) {
       return res.status(401).json({
         message: 'Authentication required',
       });
     }
 
-    // Get product ID from route parameters
-    const productId = req.params.productId;
+    const variantId = req.params.variantId;
 
-    if (typeof productId !== 'string') {
+    if (typeof variantId !== 'string') {
       return res.status(400).json({
-        message: 'Invalid product ID',
+        message: 'Invalid variant ID',
       });
     }
 
-    // Get inventory data from request body
     const data = req.body as InventoryMovementInput;
 
-    // Update inventory
     const result = await updateInventory(
-      productId,
+      variantId,
       data,
       req.user.id,
     );
@@ -63,30 +60,27 @@ export async function updateInventoryController(
   }
 }
 
-// Get product inventory history
+// Get variant inventory history
 export async function getInventoryHistoryController(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    // Get product ID from route parameters
-    const productId = req.params.productId;
+    const variantId = req.params.variantId;
 
-    if (typeof productId !== 'string') {
+    if (typeof variantId !== 'string') {
       return res.status(400).json({
-        message: 'Invalid product ID',
+        message: 'Invalid variant ID',
       });
     }
 
-    // Get validated query parameters
     const query = res.locals.validatedQuery as InventoryHistoryQuery;
 
     const { page, limit, type } = query;
 
-    // Get inventory history
     const result = await getInventoryHistory(
-      productId,
+      variantId,
       page,
       limit,
       type,
@@ -94,7 +88,6 @@ export async function getInventoryHistoryController(
 
     return res.status(200).json({
       message: 'Inventory history retrieved successfully',
-      productId,
       ...result,
     });
   } catch (error: unknown) {

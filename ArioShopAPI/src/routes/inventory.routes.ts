@@ -19,18 +19,18 @@ import { UserRole } from '../generated/prisma/client';
 
 const router = Router();
 
-// Update product inventory
+// Update variant inventory
 router.patch(
-  '/:productId',
+  '/:variantId',
   authenticate,
   authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   validateMW(inventoryMovementSchema),
   updateInventoryController,
 );
 
-// Get product inventory history
+// Get variant inventory history
 router.get(
-  '/:productId/history',
+  '/:variantId/history',
   authenticate,
   authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   validateMW(inventoryHistoryQuerySchema, 'query'),

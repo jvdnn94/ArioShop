@@ -1,4 +1,3 @@
-
 import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 import type { CheckoutInput } from "../validators/checkout.validator";
@@ -52,6 +51,16 @@ async function loadCheckoutData(
               isActive: true,
             },
           },
+          variant: {
+            select: {
+              id: true,
+              colorName: true,
+              colorHex: true,
+              isActive: true,
+              stockQuantity: true,
+              reservedQuantity: true,
+            },
+          },
         },
       },
     },
@@ -69,6 +78,22 @@ async function loadCheckoutData(
         400,
       );
     }
+    if (!item.variant.isActive) {
+      throw new CheckoutError(
+        `Selected color "${item.variant.colorName}" is unavailable`,
+        400,
+      );
+    }
+
+    if (
+      item.variant.stockQuantity - item.variant.reservedQuantity <
+      item.quantity
+    ) {
+      throw new CheckoutError(
+        `Insufficient stock for color "${item.variant.colorName}"`,
+        400,
+      );
+    }
   }
 
   return {
@@ -79,21 +104,24 @@ async function loadCheckoutData(
 
 async function reserveProductStock(
   tx: Prisma.TransactionClient,
-  productId: string,
+  variantId: string,
   quantity: number,
 ) {
   const reserved = await tx.$queryRaw<Array<{ id: string }>>`
-    UPDATE "Product"
-    SET "reservedQuantity" = "reservedQuantity" + ${quantity}
-    WHERE "id" = ${productId}
-      AND "isActive" = true
-      AND "stockQuantity" - "reservedQuantity" >= ${quantity}
-    RETURNING "id"
+    UPDATE "ProductVariant" AS v
+    SET "reservedQuantity" = v."reservedQuantity" + ${quantity}
+    FROM "Product" AS p
+    WHERE v."id" = ${variantId}
+      AND p."id" = v."productId"
+      AND v."isActive" = true
+      AND p."isActive" = true
+      AND v."stockQuantity" - v."reservedQuantity" >= ${quantity}
+    RETURNING v."id"
   `;
 
   if (reserved.length === 0) {
     throw new CheckoutError(
-      "Insufficient stock or product unavailable",
+      "Insufficient stock or product variant unavailable",
       400,
     );
   }
@@ -132,10 +160,7 @@ export async function previewCheckoutCoupon(
   }
 
   if (coupon.startsAt > now || coupon.expiresAt <= now) {
-    throw new CheckoutError(
-      "Coupon has expired or is not yet valid",
-      400,
-    );
+    throw new CheckoutError("Coupon has expired or is not yet valid", 400);
   }
 
   // 5. Validate minimum order amount
@@ -174,17 +199,11 @@ export async function previewCheckoutCoupon(
   }
 
   if (userUsageCount > 0) {
-    throw new CheckoutError(
-      "You have already used this coupon",
-      400,
-    );
+    throw new CheckoutError("You have already used this coupon", 400);
   }
 
   // 7. Calculate discount and final amount
-  const couponDiscount = calculateCouponDiscount(
-    cart.subtotal,
-    coupon,
-  );
+  const couponDiscount = calculateCouponDiscount(cart.subtotal, coupon);
 
   const totalAmount = cart.subtotal.minus(couponDiscount);
 
@@ -251,18 +270,12 @@ async function validateCheckoutCoupon(
   const now = new Date();
 
   if (coupon.startsAt > now || coupon.expiresAt <= now) {
-    throw new CheckoutError(
-      "Coupon has expired or is not yet valid",
-      400,
-    );
+    throw new CheckoutError("Coupon has expired or is not yet valid", 400);
   }
 
   // 4. Validate minimum order amount
   if (subtotal.lt(coupon.minOrderAmount)) {
-    throw new CheckoutError(
-      "Minimum order amount not reached",
-      400,
-    );
+    throw new CheckoutError("Minimum order amount not reached", 400);
   }
 
   // 5. Check user's previous usage
@@ -280,10 +293,7 @@ async function validateCheckoutCoupon(
   });
 
   if (existingUsage) {
-    throw new CheckoutError(
-      "You have already used this coupon",
-      400,
-    );
+    throw new CheckoutError("You have already used this coupon", 400);
   }
 
   // 6. Check coupon capacity
@@ -296,10 +306,7 @@ async function validateCheckoutCoupon(
     });
 
     if (coupon.usedCount + reservedCount >= coupon.usageLimit) {
-      throw new CheckoutError(
-        "Coupon usage limit reached",
-        400,
-      );
+      throw new CheckoutError("Coupon usage limit reached", 400);
     }
   }
 
@@ -340,7 +347,7 @@ function calculateOrderTotal(
 // Allocate coupon discount proportionally using integer currency units
 function allocateCouponDiscount(
   items: {
-    productId: string;
+    variantId: string;
     lineTotal: Prisma.Decimal;
   }[],
   couponDiscount: Prisma.Decimal,
@@ -358,17 +365,13 @@ function allocateCouponDiscount(
     return [];
   }
 
-  if (
-    couponDiscount.lt(0) ||
-    couponDiscount.gt(total)
-  ) {
+  if (couponDiscount.lt(0) || couponDiscount.gt(total)) {
     throw new CheckoutError(
       "Invalid coupon discount amount",
       500,
     );
   }
 
-  // Convert amounts to integer minor currency units
   const totalCents = total.mul(100).toDecimalPlaces(0);
   const couponCents = couponDiscount.mul(100).toDecimalPlaces(0);
 
@@ -381,13 +384,12 @@ function allocateCouponDiscount(
     }
 
     return items.map((item) => ({
-      productId: item.productId,
+      variantId: item.variantId,
       couponDiscountAmount: new Prisma.Decimal(0),
       lineTotal: item.lineTotal,
     }));
   }
 
-  // Calculate initial proportional allocations
   const allocations = items.map((item) => {
     const itemCents = item.lineTotal
       .mul(100)
@@ -399,18 +401,17 @@ function allocateCouponDiscount(
       .toDecimalPlaces(0, Prisma.Decimal.ROUND_DOWN);
 
     return {
-      productId: item.productId,
+      variantId: item.variantId,
       itemCents,
       allocatedCents,
     };
   });
 
-  let allocatedTotal = allocations.reduce(
+  const allocatedTotal = allocations.reduce(
     (sum, item) => sum.plus(item.allocatedCents),
     new Prisma.Decimal(0),
   );
 
-  // Distribute remaining minor units without exceeding item totals
   let remainingCents = couponCents.minus(allocatedTotal);
 
   for (const allocation of allocations) {
@@ -431,24 +432,23 @@ function allocateCouponDiscount(
     );
   }
 
-  return allocations.map((item) => {
-    const itemDiscount = item.allocatedCents.div(100);
-    const itemLineTotal = item.itemCents
+  return allocations.map((item) => ({
+    variantId: item.variantId,
+    couponDiscountAmount: item.allocatedCents.div(100),
+    lineTotal: item.itemCents
       .minus(item.allocatedCents)
-      .div(100);
-
-    return {
-      productId: item.productId,
-      couponDiscountAmount: itemDiscount,
-      lineTotal: itemLineTotal,
-    };
-  });
+      .div(100),
+  }));
 }
 
 function calculateOrderItems(
   items: {
-    productId: string;
+    variantId: string;
     quantity: number;
+    variant: {
+      colorName: string;
+      colorHex: string | null;
+    };
     product: {
       id: string;
       name: string;
@@ -462,29 +462,24 @@ function calculateOrderItems(
   let productDiscount = new Prisma.Decimal(0);
 
   const orderItems = items.map((item) => {
-    const originalLineTotal = item.product.price.mul(
-      item.quantity,
-    );
+    const originalLineTotal = item.product.price.mul(item.quantity);
 
     const productDiscountAmount = originalLineTotal
       .mul(item.product.discountPercent)
       .div(100)
       .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
-    const lineTotal = originalLineTotal.minus(
-      productDiscountAmount,
-    );
+    const lineTotal = originalLineTotal.minus(productDiscountAmount);
 
-    originalSubtotal = originalSubtotal.plus(
-      originalLineTotal,
-    );
+    originalSubtotal = originalSubtotal.plus(originalLineTotal);
 
-    productDiscount = productDiscount.plus(
-      productDiscountAmount,
-    );
+    productDiscount = productDiscount.plus(productDiscountAmount);
 
     return {
       productId: item.product.id,
+      variantId: item.variantId,
+      colorName: item.variant.colorName,
+      colorHex: item.variant.colorHex,
       productName: item.product.name,
       productSlug: item.product.slug,
       quantity: item.quantity,
@@ -506,6 +501,9 @@ function calculateOrderItems(
 function prepareFinalOrderItems(
   orderItems: {
     productId: string;
+    variantId: string;
+    colorName: string;
+    colorHex: string | null;
     productName: string;
     productSlug: string;
     quantity: number;
@@ -518,7 +516,7 @@ function prepareFinalOrderItems(
 ) {
   const allocatedItems = allocateCouponDiscount(
     orderItems.map((item) => ({
-      productId: item.productId,
+      variantId: item.variantId,
       lineTotal: item.lineTotal,
     })),
     couponDiscount,
@@ -526,14 +524,11 @@ function prepareFinalOrderItems(
 
   return orderItems.map((item) => {
     const allocation = allocatedItems.find(
-      (allocated) => allocated.productId === item.productId,
+      (allocated) => allocated.variantId === item.variantId,
     );
 
     if (!allocation) {
-      throw new CheckoutError(
-        "Coupon allocation failed",
-        500,
-      );
+      throw new CheckoutError("Coupon allocation failed", 500);
     }
 
     return {
@@ -572,6 +567,9 @@ async function createOrderRecord(
       productDiscountAmount: Prisma.Decimal;
       couponDiscountAmount: Prisma.Decimal;
       lineTotal: Prisma.Decimal;
+      variantId: string;
+      colorName: string;
+      colorHex: string | null;
     }[];
     paymentExpiresAt: Date;
   },
@@ -589,12 +587,9 @@ async function createOrderRecord(
 
       couponId: data.coupon?.id ?? null,
       couponCode: data.coupon?.code ?? null,
-      couponDiscountPercent:
-        data.coupon?.discountPercent ?? null,
-      couponMinOrderAmount:
-        data.coupon?.minOrderAmount ?? null,
-      couponMaxDiscountAmount:
-        data.coupon?.maxDiscountAmount ?? null,
+      couponDiscountPercent: data.coupon?.discountPercent ?? null,
+      couponMinOrderAmount: data.coupon?.minOrderAmount ?? null,
+      couponMaxDiscountAmount: data.coupon?.maxDiscountAmount ?? null,
 
       shippingRecipientName: data.address.recipientName,
       shippingRecipientPhone: data.address.recipientPhone,
@@ -608,16 +603,16 @@ async function createOrderRecord(
       items: {
         create: data.orderItems.map((item) => ({
           productId: item.productId,
+          variantId: item.variantId,
+          colorName: item.colorName,
+          colorHex: item.colorHex,
           productName: item.productName,
           productSlug: item.productSlug,
           quantity: item.quantity,
           originalUnitPrice: item.originalUnitPrice,
-          productDiscountPercent:
-            item.productDiscountPercent,
-          productDiscountAmount:
-            item.productDiscountAmount,
-          couponDiscountAmount:
-            item.couponDiscountAmount,
+          productDiscountPercent: item.productDiscountPercent,
+          productDiscountAmount: item.productDiscountAmount,
+          couponDiscountAmount: item.couponDiscountAmount,
           lineTotal: item.lineTotal,
         })),
       },
@@ -663,10 +658,7 @@ async function replaceActiveCart(
   });
 
   if (result.count !== 1) {
-    throw new CheckoutError(
-      "Cart is no longer active",
-      409,
-    );
+    throw new CheckoutError("Cart is no longer active", 409);
   }
 
   return tx.cart.create({
@@ -680,23 +672,16 @@ async function replaceActiveCart(
 async function reserveCartStock(
   tx: Prisma.TransactionClient,
   items: {
-    productId: string;
+    variantId: string;
     quantity: number;
   }[],
 ) {
   for (const item of items) {
-    await reserveProductStock(
-      tx,
-      item.productId,
-      item.quantity,
-    );
+    await reserveProductStock(tx, item.variantId, item.quantity);
   }
 }
 
-export async function createCheckoutOrder(
-  userId: string,
-  data: CheckoutInput,
-) {
+export async function createCheckoutOrder(userId: string, data: CheckoutInput) {
   return prisma.$transaction(async (tx) => {
     const { address, cart } = await loadCheckoutData(
       tx,
@@ -704,12 +689,8 @@ export async function createCheckoutOrder(
       data.addressId,
     );
 
-    const {
-      orderItems,
-      originalSubtotal,
-      productDiscount,
-      subtotal,
-    } = calculateOrderItems(cart.items);
+    const { orderItems, originalSubtotal, productDiscount, subtotal } =
+      calculateOrderItems(cart.items);
 
     // Final coupon validation at order creation
     const coupon = await validateCheckoutCoupon(
@@ -724,23 +705,15 @@ export async function createCheckoutOrder(
       ? calculateCouponDiscount(subtotal, coupon)
       : new Prisma.Decimal(0);
 
-    const totalAmount = calculateOrderTotal(
-      subtotal,
-      couponDiscount,
-    );
+    const totalAmount = calculateOrderTotal(subtotal, couponDiscount);
 
     // Reserve product stock
     await reserveCartStock(tx, cart.items);
 
     // Allocate coupon discount across order items
-    const finalOrderItems = prepareFinalOrderItems(
-      orderItems,
-      couponDiscount,
-    );
+    const finalOrderItems = prepareFinalOrderItems(orderItems, couponDiscount);
 
-    const paymentExpiresAt = new Date(
-      Date.now() + 30 * 60 * 1000,
-    );
+    const paymentExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
 
     const order = await createOrderRecord(tx, {
       userId,

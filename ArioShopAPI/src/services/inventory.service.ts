@@ -1,3 +1,4 @@
+
 import {
   InventoryMovementType,
 } from '../generated/prisma/client';
@@ -21,37 +22,38 @@ export class InventoryServiceError extends Error {
   }
 }
 
-// Manage product inventory
+// Manage variant inventory
 export async function updateInventory(
-  productId: string,
+  variantId: string,
   data: InventoryMovementInput,
   createdById: string,
 ) {
   return prisma.$transaction(async (tx) => {
-    // Find product and read current stock
-    const product = await tx.product.findUnique({
+    const variant = await tx.productVariant.findUnique({
       where: {
-        id: productId,
+        id: variantId,
       },
       select: {
         id: true,
+        productId: true,
         stockQuantity: true,
+        reservedQuantity: true,
       },
     });
 
-    if (!product) {
+    if (!variant) {
       throw new InventoryServiceError(
-        'Product not found',
+        'Product variant not found',
         404,
       );
     }
 
-    const stockBefore = product.stockQuantity;
+    const stockBefore = variant.stockQuantity;
+    const reservedQuantity = variant.reservedQuantity;
 
     let stockAfter: number;
     let movementType: InventoryMovementType;
 
-    // Determine stock changes based on movement type
     switch (data.type) {
       case 'RESTOCK': {
         stockAfter = stockBefore + data.quantity;
@@ -60,9 +62,9 @@ export async function updateInventory(
       }
 
       case 'DAMAGE': {
-        if (data.quantity > stockBefore) {
+        if (data.quantity > stockBefore - reservedQuantity) {
           throw new InventoryServiceError(
-            'Insufficient stock for this operation',
+            'Insufficient available stock for this operation',
             400,
           );
         }
@@ -80,6 +82,13 @@ export async function updateInventory(
           );
         }
 
+        if (data.stockQuantity < reservedQuantity) {
+          throw new InventoryServiceError(
+            'Stock quantity cannot be lower than reserved quantity',
+            400,
+          );
+        }
+
         stockAfter = data.stockQuantity;
         movementType = InventoryMovementType.ADJUSTMENT;
         break;
@@ -93,32 +102,35 @@ export async function updateInventory(
       }
     }
 
-    // Calculate signed inventory movement
-    const movementQuantity = stockAfter - stockBefore;
-
-    // Prevent values exceeding PostgreSQL Int range
-    if (stockAfter > MAX_STOCK_VALUE) {
+    if (
+      stockAfter < 0 ||
+      stockAfter > MAX_STOCK_VALUE
+    ) {
       throw new InventoryServiceError(
         'Stock quantity exceeds the allowed limit',
         400,
       );
     }
 
-    // Update stock only if it has not changed since our read
-    const updateResult = await tx.product.updateMany({
+    const movementQuantity = stockAfter - stockBefore;
+
+    // Update variant stock with concurrency protection
+    const updateResult = await tx.productVariant.updateMany({
       where: {
-        id: productId,
+        id: variantId,
         stockQuantity: stockBefore,
+        reservedQuantity: {
+          lte: stockAfter,
+        },
       },
       data: {
         stockQuantity: stockAfter,
       },
     });
 
-    // Detect concurrent inventory changes
     if (updateResult.count !== 1) {
       throw new InventoryServiceError(
-        'Inventory has changed. Please try again',
+        'Inventory has changed or stock is reserved. Please try again',
         409,
       );
     }
@@ -126,7 +138,8 @@ export async function updateInventory(
     // Record inventory movement
     const movement = await tx.inventoryMovement.create({
       data: {
-        productId,
+        productId: variant.productId,
+        variantId: variant.id,
         type: movementType,
         quantity: movementQuantity,
         stockBefore,
@@ -137,41 +150,47 @@ export async function updateInventory(
     });
 
     return {
-      productId,
+      productId: variant.productId,
+      variantId: variant.id,
       stockBefore,
       stockAfter,
+      availableStock: stockAfter - reservedQuantity,
       movement,
     };
   });
 }
 
-// Get product inventory history
+// Get variant inventory history
 export async function getInventoryHistory(
-  productId: string,
+  variantId: string,
   page: number = 1,
   limit: number = 20,
   type?: InventoryMovementType,
 ) {
-  // Check whether product exists
-  const product = await prisma.product.findUnique({
-    where: { id: productId },
-    select: { id: true },
+  const variant = await prisma.productVariant.findUnique({
+    where: {
+      id: variantId,
+    },
+    select: {
+      id: true,
+      productId: true,
+    },
   });
 
-  if (!product) {
-    throw new InventoryServiceError('Product not found', 404);
+  if (!variant) {
+    throw new InventoryServiceError(
+      'Product variant not found',
+      404,
+    );
   }
 
-  // Calculate pagination
   const skip = (page - 1) * limit;
 
-  // Build query filter
   const where = {
-    productId,
+    variantId,
     ...(type && { type }),
   };
 
-  // Get total count and inventory movements
   const [totalItems, movements] = await prisma.$transaction([
     prisma.inventoryMovement.count({
       where,
@@ -188,10 +207,11 @@ export async function getInventoryHistory(
     }),
   ]);
 
-  // Calculate pagination information
   const totalPages = Math.ceil(totalItems / limit);
 
   return {
+    productId: variant.productId,
+    variantId: variant.id,
     movements,
     pagination: {
       page,
