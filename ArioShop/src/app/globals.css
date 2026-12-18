@@ -1,3 +1,85 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@100..900&display=swap');
+
 @import "tailwindcss";
 
+/* ================================
+   ArioShop - Design Tokens
+================================ */
 
+:root {
+  /* Brand Colors */
+  --primary: #2563EB;
+  --primary-hover: #1D4ED8;
+  --primary-light: #DBEAFE;
+
+  /* Neutral Colors */
+  --background: #F8FAFC;
+  --surface: #FFFFFF;
+
+  --foreground: #0F172A;
+  --text-secondary: #64748B;
+
+  --border: #E2E8F0;
+
+  /* Status Colors */
+  --success: #16A34A;
+  --warning: #F59E0B;
+  --danger: #DC2626;
+  --info: #0EA5E9;
+
+  /* Radius */
+  --radius-card: 12px;
+  --radius-button: 8px;
+  --radius-input: 8px;
+
+  /* Shadows */
+  --shadow-card: 0 2px 12px rgb(15 23 42 / 6%);
+}
+
+/* ================================
+   Tailwind CSS Theme
+================================ */
+
+@theme inline {
+  /* Font */
+  --font-sans: "Vazirmatn", sans-serif;
+
+  /* Brand */
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-light: var(--primary-light);
+
+  /* Neutral */
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+
+  --color-foreground: var(--foreground);
+  --color-text-secondary: var(--text-secondary);
+
+  --color-border: var(--border);
+
+  /* Status */
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+
+  /* Radius */
+  --radius-card: var(--radius-card);
+  --radius-button: var(--radius-button);
+  --radius-input: var(--radius-input);
+
+  /* Shadow */
+  --shadow-card: var(--shadow-card);
+}
+
+/* ================================
+   Global Styles
+================================ */
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--background);
+  color: var(--foreground);
+}
