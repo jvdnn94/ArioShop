@@ -21,6 +21,7 @@ import couponRoutes from "./routes/coupon.routes";
 import checkoutRouter from "./routes/checkout.routes";
 import imageKitRoutes from './routes/imagekit.routes';
 import wishlistRoutes from "./routes/wishlist.routes";
+import specificationRoutes from "./routes/specification.routes";
 
 const app = express();
 
@@ -100,6 +101,7 @@ app.use("/api/auth/refresh", authRefreshLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/categories", categoryRoutes);
+app.use("/api/specifications", specificationRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/banners", bannerRoutes);
 app.use('/api/imagekit', imageKitRoutes);

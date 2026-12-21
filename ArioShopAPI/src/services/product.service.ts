@@ -11,6 +11,8 @@ import {
   getCategoryDescendantIds,
 } from "../utils/category.utils";
 
+import { validateProductSpecifications } from "./specification.service";
+
 import { verifyImageKitFile, getImageKitClient } from "../lib/imagekit";
 
 export class ProductServiceError extends Error {
@@ -571,6 +573,25 @@ export async function getProductBySlug(slug: string) {
         },
         orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       },
+
+      specifications: {
+        select: {
+          id: true,
+          value: true,
+          field: {
+            select: {
+              id: true,
+              key: true,
+              label: true,
+              groupName: true,
+              dataType: true,
+              unit: true,
+              options: true,
+              sortOrder: true,
+            },
+          },
+        },
+      },
     },
   });
 
@@ -721,6 +742,24 @@ export async function createProduct(
         );
       }
 
+      const specifications = data.specifications ?? [];
+
+      let validatedSpecifications;
+
+      try {
+        validatedSpecifications = await validateProductSpecifications(
+          data.categoryId,
+          specifications,
+          tx,
+        );
+      } catch (error) {
+        if (error instanceof Error) {
+          throw new ProductServiceError(error.message, 400);
+        }
+
+        throw error;
+      }
+
       const product = await tx.product.create({
         data: {
           name: data.name,
@@ -739,6 +778,15 @@ export async function createProduct(
           isActive: data.isActive,
         },
       });
+
+      if (validatedSpecifications.length > 0) {
+        await tx.productSpecification.createMany({
+          data: validatedSpecifications.map((specification) => ({
+            productId: product.id,
+            ...specification,
+          })),
+        });
+      }
 
       const createdVariants = await Promise.all(
         variants.map((variant) =>
@@ -793,6 +841,23 @@ export async function createProduct(
             orderBy: {
               sortOrder: "asc",
             },
+            specifications: {
+              include: {
+                field: {
+                  select: {
+                    id: true,
+                    key: true,
+                    label: true,
+                    groupName: true,
+                    dataType: true,
+                    unit: true,
+                    options: true,
+                    isRequired: true,
+                    sortOrder: true,
+                  },
+                },
+              },
+            },
           },
           images: {
             orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
@@ -829,7 +894,7 @@ export async function updateProduct(
   productId: string,
   data: UpdateProductInput,
 ) {
-  const { images, variants, ...productData } = data;
+  const { images, variants, specifications, ...productData } = data;
 
   try {
     const existingProduct = await prisma.product.findUnique({
@@ -877,7 +942,6 @@ export async function updateProduct(
           .filter((id): id is string => id !== undefined),
       );
 
-      // Every submitted variant ID must belong to this product.
       for (const id of submittedIds) {
         if (!existingVariantsById.has(id)) {
           throw new ProductServiceError(
@@ -887,7 +951,6 @@ export async function updateProduct(
         }
       }
 
-      // Existing variants cannot have their stock changed here.
       for (const variant of variants) {
         if (variant.id !== undefined && variant.stockQuantity !== undefined) {
           throw new ProductServiceError(
@@ -896,7 +959,6 @@ export async function updateProduct(
           );
         }
 
-        // New variants must provide their initial stock.
         if (variant.id === undefined && variant.stockQuantity === undefined) {
           throw new ProductServiceError(
             "Initial stock quantity is required for new variants",
@@ -908,7 +970,6 @@ export async function updateProduct(
           ? existingVariantsById.get(variant.id)
           : undefined;
 
-        // A variant with active reservations cannot be deactivated.
         if (
           existingVariant &&
           variant.isActive === false &&
@@ -922,8 +983,6 @@ export async function updateProduct(
         }
       }
 
-      // Validate names against all existing variants,
-      // including variants not included in this request.
       const finalVariantNames = existingProduct.variants.map(
         (existingVariant) => {
           const submittedVariant = variants.find(
@@ -1072,6 +1131,45 @@ export async function updateProduct(
     // ===============================
 
     const updatedProduct = await prisma.$transaction(async (tx) => {
+      // Manage product specifications.
+      const shouldUpdateSpecifications =
+        specifications !== undefined || data.categoryId !== undefined;
+
+      if (shouldUpdateSpecifications) {
+        const targetCategoryId = data.categoryId ?? existingProduct.categoryId;
+
+        let validatedSpecifications;
+
+        try {
+          validatedSpecifications = await validateProductSpecifications(
+            targetCategoryId,
+            specifications ?? [],
+            tx,
+          );
+        } catch (error) {
+          if (error instanceof Error) {
+            throw new ProductServiceError(error.message, 400);
+          }
+
+          throw error;
+        }
+
+        await tx.productSpecification.deleteMany({
+          where: {
+            productId,
+          },
+        });
+
+        if (validatedSpecifications.length > 0) {
+          await tx.productSpecification.createMany({
+            data: validatedSpecifications.map((specification) => ({
+              productId,
+              ...specification,
+            })),
+          });
+        }
+      }
+
       // Update product information.
       if (Object.keys(productData).length > 0) {
         await tx.product.update({
@@ -1169,6 +1267,23 @@ export async function updateProduct(
           },
           variants: {
             orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+          },
+          specifications: {
+            include: {
+              field: {
+                select: {
+                  id: true,
+                  key: true,
+                  label: true,
+                  groupName: true,
+                  dataType: true,
+                  unit: true,
+                  options: true,
+                  isRequired: true,
+                  sortOrder: true,
+                },
+              },
+            },
           },
         },
       });

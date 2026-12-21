@@ -26,6 +26,13 @@ enum CartStatus {
   EXPIRED
 }
 
+enum SpecificationDataType {
+  TEXT
+  NUMBER
+  BOOLEAN
+  SELECT
+}
+
 enum OrderStatus {
   PENDING_PAYMENT
   PAID
@@ -179,6 +186,7 @@ model Category {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  specificationTemplate SpecificationTemplate?
 
   @@index([parentId])
   @@index([isActive])
@@ -254,6 +262,7 @@ model Product {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  specifications ProductSpecification[]
 
   @@index([categoryId])
   @@index([brand])
@@ -437,6 +446,56 @@ model CartItem {
   @@unique([cartId, variantId])
   @@index([productId])
 }
+
+
+
+
+model SpecificationTemplate {
+  id         String   @id @default(cuid())
+  categoryId String   @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  fields   SpecificationField[]
+}
+
+model SpecificationField {
+  id          String   @id @default(cuid())
+  templateId  String
+  key         String
+  label       String
+  groupName   String
+  dataType    SpecificationDataType
+  unit        String?
+  options     String[] @default([])
+  isRequired  Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  template SpecificationTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  values   ProductSpecification[]
+
+  @@unique([templateId, key])
+  @@index([templateId, sortOrder])
+}
+
+model ProductSpecification {
+  id        String   @id @default(cuid())
+  productId String
+  fieldId   String
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  field   SpecificationField @relation(fields: [fieldId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, fieldId])
+  @@index([fieldId])
+}
+
 
 // ==========================================
 // ORDER

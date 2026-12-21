@@ -1,5 +1,5 @@
 import { z } from "zod";
-
+import { productSpecificationsSchema } from "./specification.validator";
 // ===============================
 // Product images
 // ===============================
@@ -183,6 +183,7 @@ export const createProductSchema = z.object({
   categoryId: z.string().min(1, "Category is required"),
 
   images: productImagesSchema.optional(),
+  specifications: productSpecificationsSchema.optional(),
 
   isActive: z.boolean().default(true),
 });
